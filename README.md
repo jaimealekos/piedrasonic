@@ -8,13 +8,22 @@
   <img alt="License" src="https://img.shields.io/badge/license-MIT-30d158">
 </p>
 
-Reproductor de IPTV para Windows. 
+Reproductor de IPTV para Windows sobre el protocolo **Xtream Codes**. El vídeo
+se reproduce con VLC 3 de 64 bits embebido; no requiere una instalación aparte de
+VLC ni de Python. El programa no incluye canales: reproduce los de la cuenta
+Xtream configurada.
 
-Funciona con cualquier servicio compatible con **Xtream Codes**, que es el
-formato que usan casi todos. piedrasonic no trae canales: reproduce los de la
-suscripción que tengas.
+![M. LIGA DE CAMPEONES SAT](screenshots/principal.png)
 
-![Ventana principal](screenshots/principal.png)
+## Funciones
+
+- Catálogo de canales por categorías, EPG y actualización desde el panel.
+- Favoritos con grupos; los grupos se reordenan arrastrando y los canales se
+  mueven entre grupos.
+- Catch-up/timeshift con cuadrante de días y horas, reproducción directa por
+  hora y descarga de franjas en paralelo.
+- Grabación del canal en curso con tolerancia a cortes y exportación M3U.
+- Interfaz CustomTkinter con VLC embebido y controles superpuestos.
 
 ## Novedades de la 0.2
 
@@ -28,77 +37,79 @@ suscripción que tengas.
   PC (antes podía ir una hora desplazado).
 - **Favoritos**: los grupos se pueden reordenar arrastrando.
 
-## Instalar
+![Cuadrante de catch-up con una franja de descarga marcada](screenshots/cuadrante.png)
 
-1. Baja `piedrasonic-windows-x64.zip` de
+## Instalación
+
+1. Descargar `piedrasonic-windows-x64.zip` desde
    **[Releases](https://github.com/jaimealekos/piedrasonic/releases/latest)**.
-2. Descomprímelo entero donde quieras.
-3. Abre `piedrasonic.exe`.
+2. Extraer el contenido en una carpeta local.
+3. Ejecutar `piedrasonic.exe`.
 
-La primera vez Windows avisa de que el programa no está firmado: pulsa
-*Más información* → *Ejecutar de todas formas*.
+Windows 10/11 de 64 bits. El binario no está firmado; SmartScreen mostrará un
+aviso en el primer arranque (*Más información* → *Ejecutar de todas formas*).
 
 ## Uso
 
-Al abrirlo por primera vez te pide el **servidor**, el **usuario** y la
-**contraseña** que te ha dado tu proveedor.
+La primera ejecución solicita la URL del panel Xtream Codes, el usuario y la
+contraseña; la cuenta se valida contra el panel antes de guardarse.
 
 ![Cuenta](screenshots/cuenta.png)
 
-- Elige una categoría a la izquierda y **haz clic en un canal** para verlo.
-- **★** lo guarda en *Favoritos*, donde puedes agruparlos y ordenarlos.
-- **Catch-up**: en los canales que lo permiten puedes volver atrás en la
-  emisión, desde media hora hasta un día. *Directo* te devuelve al momento
-  actual. Pinchando **⟲ Catch-up** se abre el cuadrante del archivo a
-  pantalla completa —días en columnas y 24 horas en filas—: un clic en una
-  hora **reproduce** ese día y hora, y al pasar el ratón la celda se marca y
-  muestra su día y hora. Con el interruptor **Modo descarga** activado, dos
-  clics marcan la franja (el mismo hueco, una hora) y **Guardar vídeo…** la
-  baja en paralelo sin reproducirla. La descarga muestra porcentaje, barra,
-  velocidad de cada hilo y tiempo restante. Mientras descarga, el vídeo se
-  para (una sola conexión); poner cualquier canal la cancela.
-- **●** graba el canal; **🔧** (abajo) cambia de cuenta; **Exportar M3U** guarda
-  la lista para usarla en otros reproductores.
+- Un clic en un canal lo reproduce. El buscador filtra por nombre y el botón
+  *Actualizar* vuelve a pedir el catálogo al panel.
+- **★** añade o quita el canal de *Favoritos*. En esa vista se crean grupos y se
+  mueven canales entre ellos; el orden de los grupos se cambia arrastrando.
+- **⟲ Catch-up** abre el cuadrante del archivo del canal: días en columnas y 24
+  horas en filas. Un clic en una hora reproduce ese momento; el hover muestra
+  la celda con su día y hora. **Modo descarga** activa la selección de una
+  franja (inicio y fin; la misma hora vale por una hora) y **Guardar vídeo…**
+  descarga los segmentos en paralelo, parando el vídeo para no abrir dos
+  conexiones. Poner otro canal cancela la descarga.
+- **●** inicia o detiene la grabación del canal en curso; el fichero queda en la
+  carpeta de datos.
+- **Exportar M3U** genera una lista con los canales visibles (o con todos) para
+  otros reproductores.
 
-![Favoritos y catch-up](screenshots/favoritos.png)
+![M. LIGA DE CAMPEONES 2 SAT](screenshots/canal.png)
 
-| Tecla | Qué hace |
-|-------|----------|
+| Tecla | Función |
+|-------|---------|
 | `F11` o doble clic en el vídeo | Pantalla completa (`Esc` para salir) |
 | `L` | Solo el vídeo (oculta las listas) |
 | `M` | Silencio |
 | `A` | Ventana siempre encima |
-| `S` | Foto del fotograma al Escritorio |
+| `S` | Captura del fotograma al Escritorio |
 | `F5` | Vuelve a pedir la lista de canales |
 
-La cuenta, los favoritos y las grabaciones se guardan en la carpeta del
-programa. Si ahí no se puede escribir (por ejemplo, en *Archivos de programa*),
-van a `%LOCALAPPDATA%\piedrasonic`.
+La configuración, los favoritos, la última lista y las grabaciones se guardan
+junto al ejecutable. Si la carpeta no es escribible (por ejemplo, *Archivos de
+programa*), se usa `%LOCALAPPDATA%\piedrasonic`.
 
-## Para programadores
+## Compilación
 
-Hace falta Python 3.12 y un VLC de 64 bits: baja el zip de
-[get.videolan.org](https://get.videolan.org/vlc/3.0.23/win64/) y descomprímelo
-en `vendor\vlc`, de modo que quede `vendor\vlc\libvlc.dll`.
+Requisitos: Python 3.12 y VLC 3 de 64 bits. El VLC puede estar instalado o
+descomprimido en `vendor\vlc` (debe quedar `vendor\vlc\libvlc.dll`); también se
+puede indicar la carpeta con `PIEDRASONIC_VLC_DIR`.
 
 ```bash
 pip install -r requirements.txt
 pythonw iptv_player.pyw
 ```
 
-Para compilar el `.exe`:
+Para generar el paquete:
 
 ```bash
 pip install pyinstaller==6.22.2
 pyinstaller piedrasonic.spec
 ```
 
-Sale la carpeta `dist\piedrasonic`, que es lo que va en el zip. Cómo está hecho
-por dentro: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md). Las pruebas:
-[pruebas/LEEME.md](pruebas/LEEME.md). 
+El resultado es la carpeta `dist\piedrasonic`, que es el contenido del zip. El
+workflow de GitHub compila y publica el zip al subir una etiqueta `vX.Y.Z`.
+Diseño interno: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md). Pruebas:
+[pruebas/LEEME.md](pruebas/LEEME.md).
 
 ## Licencia
 
-[MIT](LICENSE). El programa lleva dentro [VLC](https://www.videolan.org/vlc/),
-de VideoLAN, con licencia LGPL 2.1+ / GPL 2+; su texto viaja en el paquete, en
-`_internal\vlc\COPYING.txt`.
+[MIT](LICENSE). Incluye VLC (VideoLAN), con licencia LGPL 2.1+ / GPL 2+; el
+texto de la licencia está en `_internal\vlc\COPYING.txt`.
