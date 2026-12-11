@@ -16,6 +16,18 @@ suscripción que tengas.
 
 ![Ventana principal](screenshots/principal.png)
 
+## Novedades de la 0.2
+
+- **Cuadrante de catch-up** a pantalla completa: días y horas con el nombre
+  completo del día; un clic reproduce ese momento y, al pasar el ratón, la
+  celda se marca con su día y hora.
+- **Modo descarga**: dos clics marcan la franja y **Guardar vídeo…** la baja en
+  paralelo, sin reproducirla; el panel muestra porcentaje, barra, velocidad de
+  cada hilo y tiempo restante.
+- **Hora del panel**: el catch-up se pide en la hora del panel, no en la del
+  PC (antes podía ir una hora desplazado).
+- **Favoritos**: los grupos se pueden reordenar arrastrando.
+
 ## Instalar
 
 1. Baja `piedrasonic-windows-x64.zip` de
@@ -37,7 +49,14 @@ Al abrirlo por primera vez te pide el **servidor**, el **usuario** y la
 - **★** lo guarda en *Favoritos*, donde puedes agruparlos y ordenarlos.
 - **Catch-up**: en los canales que lo permiten puedes volver atrás en la
   emisión, desde media hora hasta un día. *Directo* te devuelve al momento
-  actual.
+  actual. Pinchando **⟲ Catch-up** se abre el cuadrante del archivo a
+  pantalla completa —días en columnas y 24 horas en filas—: un clic en una
+  hora **reproduce** ese día y hora, y al pasar el ratón la celda se marca y
+  muestra su día y hora. Con el interruptor **Modo descarga** activado, dos
+  clics marcan la franja (el mismo hueco, una hora) y **Guardar vídeo…** la
+  baja en paralelo sin reproducirla. La descarga muestra porcentaje, barra,
+  velocidad de cada hilo y tiempo restante. Mientras descarga, el vídeo se
+  para (una sola conexión); poner cualquier canal la cancela.
 - **●** graba el canal; **🔧** (abajo) cambia de cuenta; **Exportar M3U** guarda
   la lista para usarla en otros reproductores.
 

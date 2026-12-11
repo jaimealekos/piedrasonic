@@ -25,6 +25,7 @@ import ssl
 import base64
 import threading
 import zlib
+from datetime import datetime, timedelta
 
 _SSL = ssl.create_default_context()
 _SSL.check_hostname = False
@@ -128,6 +129,10 @@ class XtreamClient:
         self.output = output          # ts | m3u8
         self.timeout = timeout
         self.info = None              # respuesta de autenticacion
+        # La precarga de server_info y la descarga de la lista pueden pedir el
+        # login a la vez. El cliente es de una sola cuenta: el segundo espera
+        # y reutiliza la respuesta en vez de duplicar la peticion.
+        self._login_lock = threading.Lock()
 
     # ---- HTTP ----------------------------------------------------------
     @staticmethod
@@ -234,20 +239,66 @@ class XtreamClient:
 
     # ---- auth ----------------------------------------------------------
     def login(self):
-        self.info = self._api()
-        ui = self.info.get("user_info", {}) if isinstance(self.info, dict) else {}
-        if not ui:
-            raise XtreamError("el servidor no ha devuelto datos de la cuenta")
-        # `auth` llega como 1, "1", 0 o "0" segun el panel y el dia. Comparar
-        # con el entero 0, como se hacia antes, dejaba pasar el "0" en cadena:
-        # se daba por buena una autenticacion fallida y el fallo aparecia mas
-        # tarde y disfrazado, como una lista de canales vacia.
-        if str(ui.get("auth", "")).strip().lower() in ("0", "", "false", "none"):
-            raise XtreamError("usuario o contrasena incorrectos")
-        estado = str(ui.get("status") or "Active").strip()
-        if estado.lower() != "active":
-            raise XtreamError(f"la cuenta no esta activa (el panel dice: {estado})")
-        return self.info
+        with self._login_lock:
+            if self.info is not None:
+                return self.info
+            self.info = self._api()
+            ui = self.info.get("user_info", {}) if isinstance(self.info, dict) else {}
+            if not ui:
+                raise XtreamError("el servidor no ha devuelto datos de la cuenta")
+            # `auth` llega como 1, "1", 0 o "0" segun el panel y el dia. Comparar
+            # con el entero 0, como se hacia antes, dejaba pasar el "0" en cadena:
+            # se daba por buena una autenticacion fallida y el fallo aparecia mas
+            # tarde y disfrazado, como una lista de canales vacia.
+            if str(ui.get("auth", "")).strip().lower() in ("0", "", "false", "none"):
+                raise XtreamError("usuario o contrasena incorrectos")
+            estado = str(ui.get("status") or "Active").strip()
+            if estado.lower() != "active":
+                raise XtreamError(f"la cuenta no esta activa (el panel dice: {estado})")
+            return self.info
+
+    # ---- hora del servidor ---------------------------------------------
+    def desfase_servidor(self):
+        """Diferencia server_local - local del PC, de server_info.
+
+        server_info trae `time_now` (hora local del panel) y `timestamp_now`
+        (instante Unix). La diferencia entre esa hora y la local del PC en ese
+        instante es el desfase; se redondea a minutos. Sin datos validos: 0.
+        """
+        if not isinstance(self.info, dict):
+            return timedelta(0)
+        si = self.info.get("server_info")
+        if not isinstance(si, dict):
+            return timedelta(0)
+        texto = si.get("time_now")
+        ts = si.get("timestamp_now")
+        if not texto or ts is None:
+            return timedelta(0)
+        hora_srv = None
+        for formato in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M",
+                        "%Y-%m-%dT%H:%M:%S"):
+            try:
+                hora_srv = datetime.strptime(texto, formato)
+                break
+            except (TypeError, ValueError):
+                continue
+        if hora_srv is None:
+            return timedelta(0)
+        try:
+            local = datetime.fromtimestamp(int(float(ts)))
+        except (TypeError, ValueError, OSError, OverflowError):
+            return timedelta(0)
+        minutos = round((hora_srv - local).total_seconds() / 60)
+        return timedelta(minutes=minutos)
+
+    def a_hora_servidor(self, momento):
+        """Hora local del PC -> hora local del panel."""
+        return momento + self.desfase_servidor()
+
+    def a_hora_servidor_texto(self, texto):
+        """Igual, para 'YYYY-MM-DD:HH-MM'."""
+        m = datetime.strptime(texto, "%Y-%m-%d:%H-%M")
+        return self.a_hora_servidor(m).strftime("%Y-%m-%d:%H-%M")
 
     # ---- catalogos -----------------------------------------------------
     def live_categories(self):

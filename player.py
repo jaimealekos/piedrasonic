@@ -231,6 +231,8 @@ OVL = "#0d0d10"
 ASPECT_MIN = 16 / 9                # nunca más estrecho que 16:9
 ASPECT_MAX = 3.0
 ALPHA = 0.78
+# Mínimo de alto extra cuando el panel de catch-up ocupa todo el alto.
+ALTO_MIN_PANEL = 140
 OFFSCREEN = "1x1+-10000+-10000"
 
 
@@ -481,6 +483,7 @@ class VlcPlayer(ctk.CTkFrame):
         self._live = True
         self._overlay_on = True
         self._actions_on = False
+        self._extra_fill = False       # el panel de catch-up ocupa todo el alto
         self._focus_ts = 0.0           # última vez que la app ganó el foco
         self._pointer_in = False       # puntero sobre el vídeo o las barras
         self._pos_raton = None         # dónde estaba, para saber si se mueve
@@ -559,6 +562,14 @@ class VlcPlayer(ctk.CTkFrame):
                                      fg_color=C["accent"], hover_color=C["accent_hi"],
                                      text_color="#ffffff",
                                      command=self._reintenta_a_mano)
+        # La descarga tambien vive en su propia capa: el panel se ve mientras
+        # dura, sin depender del raton ni de que los controles esten puestos.
+        self.desc = _Bar(self)
+        try:
+            self.desc.attributes("-alpha", 0.94)
+        except Exception:
+            pass
+        self._desc_visible = False
 
         self.title_lbl = ctk.CTkLabel(self.top.inner, text="", text_color=C["text"],
                                       font=font(14, "bold"), anchor="w")
@@ -667,7 +678,9 @@ class VlcPlayer(ctk.CTkFrame):
                 return None
             m = 14
             top_h = 44
-            bar_h = 58 + (40 if self._actions_on else 0)
+            base = 58 + (40 if self._actions_on else 0)
+            bar_h = (max(base + ALTO_MIN_PANEL, vh - 2 * m)
+                     if self._extra_fill else base)
             return (vx, vy, vw, vh, m, top_h, bar_h)
         except Exception:
             return None
@@ -680,9 +693,45 @@ class VlcPlayer(ctk.CTkFrame):
         # prog<1 => deslizando: arriba baja desde el borde, abajo sube desde abajo
         ot = int((1 - prog) * (top_h + m + 12))
         ob = int((1 - prog) * (bar_h + m + 12))
-        self.top.place_over(vx + m, vy + m - ot, vw - 2 * m, top_h)
+        # Con el cuadrante abierto, la barra superior se oculta: el panel
+        # ocupa todo el alto y el título/VPN/EPG no deben transparentarse.
+        if self._extra_fill:
+            self.top.hide_off()
+        else:
+            self.top.place_over(vx + m, vy + m - ot, vw - 2 * m, top_h)
         self.bottom.place_over(vx + m, vy + vh - bar_h - m + ob, vw - 2 * m, bar_h)
         return True
+
+    def muestra_descarga(self, on):
+        """Muestra u oculta la capa del panel de descarga."""
+        on = bool(on)
+        if on == self._desc_visible:
+            if on:
+                self._place_desc()
+            return
+        self._desc_visible = on
+        if on:
+            self._place_desc()
+        else:
+            self.desc.hide_off()
+
+    def _place_desc(self):
+        """Centra la capa de descarga sobre el vídeo, siguiendo la ventana."""
+        if not self._desc_visible:
+            return
+        g = self._geom()
+        if not g:
+            return
+        vx, vy, vw, vh, m = g[:5]
+        try:
+            self.desc.update_idletasks()
+            alto = int(self.desc.inner.winfo_reqheight())
+        except Exception:
+            alto = 250
+        ancho = max(460, min(760, vw - 2 * m - 40))
+        alto = max(200, min(max(alto + 4, 240), vh - 2 * m - 20))
+        self.desc.place_over(vx + (vw - ancho) // 2, vy + (vh - alto) // 2,
+                             ancho, alto)
 
     def _want(self):
         if not self._want_base():
@@ -696,6 +745,8 @@ class VlcPlayer(ctk.CTkFrame):
             self.top.hide_off()
             self.bottom.hide_off()
         self._msg_place()
+        if self._desc_visible:
+            self._place_desc()
 
     def _reposition(self, _e=None):
         # Al cerrar, `release()` destruye las barras y la ventana aún recibe
@@ -719,9 +770,11 @@ class VlcPlayer(ctk.CTkFrame):
             if not self._idle_pending:
                 self._idle_pending = True
                 self.after_idle(self._settle)
-            return
-        self.top.hide_off()
-        self.bottom.hide_off()
+        else:
+            self.top.hide_off()
+            self.bottom.hide_off()
+        if self._desc_visible:
+            self._place_desc()
 
     def _settle(self):
         self._idle_pending = False
@@ -753,14 +806,14 @@ class VlcPlayer(ctk.CTkFrame):
         aplicaciones, que las recortan/tapan de forma natural."""
         if not sys.platform.startswith("win"):
             try:
-                for w in (self.top, self.bottom, self.msg):
+                for w in (self.top, self.bottom, self.msg, self.desc):
                     w.wm_transient(self._rootwin)
             except Exception:
                 pass
             return
         try:
             root_h = self._hwnd(self._rootwin)
-            for w in (self.top, self.bottom, self.msg):
+            for w in (self.top, self.bottom, self.msg, self.desc):
                 _SETPTR(self._hwnd(w), _GWLP_HWNDPARENT, root_h)
                 w.lift()
         except Exception:
@@ -783,7 +836,7 @@ class VlcPlayer(ctk.CTkFrame):
         if not sys.platform.startswith("win"):
             return
         try:
-            for w in (self.top, self.bottom, self.msg):
+            for w in (self.top, self.bottom, self.msg, self.desc):
                 h = self._hwnd(w)
                 if h:
                     _SETPTR(h, _GWLP_HWNDPARENT, None)
@@ -897,7 +950,7 @@ class VlcPlayer(ctk.CTkFrame):
             if not under:
                 return False
             mine = {self._hwnd(w) for w in (self._rootwin, self.top, self.bottom,
-                                            self.msg)}
+                                            self.msg, self.desc)}
             return _U.GetAncestor(under, _GA_ROOT) in mine
         except Exception:
             return False
@@ -1011,6 +1064,14 @@ class VlcPlayer(ctk.CTkFrame):
             self.actions.pack_forget()
         self._refresh()
 
+    def set_extra_fill(self, on):
+        """El panel de catch-up ocupa todo el alto disponible del vídeo."""
+        on = bool(on)
+        if on == self._extra_fill:
+            return
+        self._extra_fill = on
+        self._refresh()
+
     # compat
     def hide_controls(self):
         self.toggle_overlay(False)
@@ -1096,11 +1157,36 @@ class VlcPlayer(ctk.CTkFrame):
     def set_epg(self, text):
         self.epg_lbl.configure(text=text)
 
+    def aviso(self, texto, ms=0):
+        """Cartel breve sobre el video, para que lo use la interfaz."""
+        self._msg(texto, ms)
+
+    def espera_entrada_libre(self, espera=5.0):
+        """Espera a que termine el cierre de la entrada en curso.
+
+        Se llama desde un hilo que NO es Tk: solo mira el threading.Thread del
+        corte, sin tocar VLC ni widgets. `stop()` cierra en un hilo aparte y la
+        descarga no debe abrir conexiones hasta que la entrada esté suelta (las
+        cuentas suelen permitir una sola). Devuelve True si ya está libre."""
+        fin = time.monotonic() + max(0.0, float(espera))
+        while self._corte_ocupado() and time.monotonic() < fin:
+            time.sleep(0.05)
+        return not self._corte_ocupado()
+
     def toggle_pause(self):
         if not VLC_OK or self.mp.get_media() is None:
             return
         self.mp.pause()
         self.btn_play.configure(text="⏸" if self.mp.is_playing() else "▶")
+
+    def oculta_placeholder(self):
+        self.placeholder.place_forget()
+
+    def muestra_placeholder(self):
+        if self._want_play or self._desc_visible:
+            return
+        self.placeholder.configure(text="●  IPTV", font=font(22, "bold"))
+        self.placeholder.place(relx=0.5, rely=0.5, anchor="center")
 
     def stop(self):
         if not VLC_OK:
@@ -1111,8 +1197,7 @@ class VlcPlayer(ctk.CTkFrame):
             self._rec_end()
         self._suelta_entrada(salvar=False)   # en un hilo: stop() puede bloquear
         self.btn_play.configure(text="▶")
-        self.placeholder.configure(text="●  IPTV", font=font(22, "bold"))
-        self.placeholder.place(relx=0.5, rely=0.5, anchor="center")
+        self.muestra_placeholder()
 
     def _on_vol(self, _v):
         v = int(float(self.vol.get()))
@@ -1814,6 +1899,12 @@ class VlcPlayer(ctk.CTkFrame):
             self.msg_lbl.pack(fill=tk.BOTH, expand=True, padx=14,
                               pady=(16, 12) if self._msg_boton else 10)
         self._msg_place()
+        try:
+            # La capa del panel de descarga se creó después; un cartel debe
+            # quedar por encima de ella.
+            self.msg.lift()
+        except Exception:
+            pass
         if ms:
             self._msg_after = self.after(ms, self._msg_off)
 
@@ -1903,7 +1994,7 @@ class VlcPlayer(ctk.CTkFrame):
                 pass
             self._raton_after = None
         try:
-            for w in (self.top, self.bottom, self.msg):
+            for w in (self.top, self.bottom, self.msg, self.desc):
                 w.destroy()
         except Exception:
             pass

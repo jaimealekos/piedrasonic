@@ -22,9 +22,11 @@ El flujo de arranque, en orden:
 
 | Módulo | Nivel | Responsabilidad |
 |---|---|---|
-| `iptv_player.pyw` | normal | Aplicación completa: ventana, listas, favoritos, catch-up, atajos (~1300 líneas). |
-| `xtream.py` | normal | Cliente del protocolo Xtream Codes (autenticación, listas, EPG, catch-up). |
-| `player.py` | normal | Reproductor VLC embebido y grabación. |
+| `iptv_player.pyw` | normal | Aplicación completa: ventana, listas, favoritos, cuadrante y descarga de catch-up, atajos (~3500 líneas). |
+| `xtream.py` | normal | Cliente del protocolo Xtream Codes (autenticación, listas, EPG, catch-up y hora del panel). |
+| `player.py` | normal | Reproductor VLC embebido, grabación y capas del panel de descarga. |
+| `catchup.py` | trivial | Días, horas, disponibilidad y franja del archivo de catch-up. |
+| `descarga.py` | normal | Descarga HLS por segmentos en paralelo, sin reproducir. |
 | `settings.py` | normal | Cuenta del usuario y rutas de datos; carga y guarda `config.json`. |
 | `theme.py` | trivial | Colores y tipografías. |
 | `registro.py` | trivial | Cuaderno CSV de conexiones para diagnóstico. |
@@ -52,6 +54,16 @@ Las razones detrás del código, que no se deducen leyéndolo:
   bloquear. Las dos cosas causaron cuelgues totales de la aplicación.
 - **Grabación**: al relanzar se usa `--sout-keep` + `set_media(None)`, nunca
   `stop()`, que trunca el fichero.
+- **Catch-up en la hora del panel**: el timeshift se pide con la hora local
+  del panel (`server_info.time_now` frente a `timestamp_now`), no con la del
+  PC. El cuadrante se sigue mostrando en hora local.
+- **Cuadrante de catch-up**: días en columnas y 24 horas en filas; un clic
+  reproduce ese momento, el hover pinta la celda con su día y hora, y con
+  «Modo descarga» se marcan inicio y fin para bajar la franja.
+- **Descarga en paralelo**: `descarga.py` pide la lista HLS y sus segmentos
+  TS con varios hilos, escribe en orden en un `.part` y lo renombra al
+  acabar; se para el vídeo para no abrir dos conexiones. Rechaza AES-128 y
+  fMP4, y no deja fichero a medias.
 
 ## 4. Configuración
 

@@ -26,6 +26,8 @@ from xtream import XtreamClient, SALIDA_POR_DEFECTO
 from player import VlcPlayer, VLC_OK
 import registro
 import settings
+import catchup
+import descarga
 from settings import load_config, save_config
 
 APP_DIR = settings.DATA_DIR                      # datos del usuario (escribible)
@@ -39,11 +41,42 @@ CACHE_PATH = os.path.join(APP_DIR, "cache.json")
 # rara: se vuelve a una de antes sin esperar a que se arregle nada.
 LISTAS_GUARDADAS = 10
 FLECHA = "  ▾"          # que se vea que la línea de estado se puede pulsar
+# Minutos de más que se piden al timeshift para que el catch-up siga tras el
+# momento actual sin cortarse justo al llegar a él.
+MARGEN_CATCHUP = 240
 
 
 def _ruta_lista(n):
     """`cache.json` para la 0 (la ultima), `cache.N.json` para las de antes."""
     return CACHE_PATH if n == 0 else os.path.join(APP_DIR, "cache.%d.json" % n)
+
+
+def _fmt_velocidad(bps):
+    """Velocidad legible: B/s, kB/s sin decimales y MB/s con uno y coma."""
+    try:
+        bps = float(bps or 0)
+    except (TypeError, ValueError):
+        bps = 0.0
+    if bps >= 1024 * 1024:
+        return f"{bps / (1024 * 1024):.1f} MB/s".replace(".", ",")
+    if bps >= 1024:
+        return f"{bps / 1024:.0f} kB/s"
+    return f"{bps:.0f} B/s"
+
+
+def _fmt_restante(s):
+    """Tiempo restante: `—` si no se sabe, `mm:ss` o `H h MM min`."""
+    if s is None:
+        return "—"
+    try:
+        s = max(0, int(round(float(s))))
+    except (TypeError, ValueError):
+        return "—"
+    if s < 3600:
+        return "%02d:%02d" % (s // 60, s % 60)
+    return f"{s // 3600} h {(s % 3600) // 60:02d} min"
+
+
 ICON = os.path.join(RES_DIR, "icon.ico")
 
 
@@ -132,6 +165,9 @@ CAT_MIN = 214           # ancho mínimo de la columna de categorías
 CH_MIN = 330            # ancho mínimo de la columna de canales
 ANCHO_AJUSTES = 340     # el bloque del panel de ajustes, centrado
 MIN_W, MIN_H = 1040, 640                  # tamaño mínimo de la ventana
+DRAG_THRESHOLD_PX = 6   # lo que hay que mover el puntero para que un clic sea arrastre
+DRAG_EDGE_PX = 24       # franja del borde del árbol donde el arrastre desplaza la lista
+DRAG_CURSOR = "sb_v_double_arrow"
 
 
 def _texto_error(e):
@@ -348,6 +384,21 @@ class LiveApp(ctk.CTk):
         self._panels_w = 0            # ancho que ocupaban las dos columnas
         self._ontop = False           # ventana siempre encima (atajo A)
         self._catchup_min = 0         # minutos por detrás del directo
+        self._desc_hilo = None        # hilo que baja la franja (sin tocar Tk)
+        self._desc_prog = None        # dict de estado que deja el hilo; lo lee el latido
+        self._desc_fin = None         # (ok, destino, datos) al acabar
+        self._desc_cancelar = None    # threading.Event de la descarga en curso
+        self._catch_ini = None        # hora de inicio elegida en el cuadrante
+        self._catch_fin = None        # hora final elegida
+        self._catch_s = None          # canal al que pertenece el cuadrante
+        self._catch_panel = None      # marco del cuadrante, se crea una vez
+        self._catch_celdas = []       # (widget, momento, disponible) del cuadrante
+        self._catch_no = set()        # momentos no disponibles: ni clic ni selección
+        self._catch_rejilla = None     # rejilla del cuadrante, para medirla
+        self._catch_abierto = False
+        self._catch_hover = None       # (momento, celda) bajo el ratón
+        self._catch_dia_lbls = {}      # día -> cabecera de su columna
+        self._catch_hora_lbls = {}     # hora -> etiqueta de su fila
         self._minw = None             # ancho mínimo: no cabe menos sin franjas
         self._shape_cache = None      # (columnas, aspecto) para el arrastre
         self._oldproc = None             # WndProc original (se restaura al cerrar)
@@ -386,6 +437,23 @@ class LiveApp(ctk.CTk):
             self.cfg.get("password", ""),
             user_agent=self.cfg.get("user_agent", "VLC/3.0"),
             output=self.cfg.get("output") or SALIDA_POR_DEFECTO)
+        self._precarga_info_servidor()
+
+    def _precarga_info_servidor(self):
+        """Pide el server_info en un hilo: el desfase horario es suyo.
+
+        El login rellena client.info. No se hace en el hilo de Tk para no
+        bloquear la ventana mientras responde el panel.
+        """
+        cli = self.client
+
+        def trabaja():
+            try:
+                cli.login()
+            except Exception:
+                pass
+
+        threading.Thread(target=trabaja, daemon=True).start()
 
     # ---- el panel de ajustes --------------------------------------------
     # No abre ventana: ocupa el sitio de las dos columnas, convertido en un
@@ -568,6 +636,52 @@ class LiveApp(ctk.CTk):
                 self._aplica_formato(ext)
             except Exception:
                 pass
+        if self._desc_fin is not None:
+            ok, destino, datos = self._desc_fin
+            self._desc_fin = None
+            self._desc_prog = None
+            self._desc_hilo = None
+            self._desc_cancelar = None
+            self.player.muestra_descarga(False)
+            ms = 8000
+            if ok:
+                mb = datos.get("bytes", 0) / (1024 * 1024)
+                self.player.aviso(
+                    f"Descarga terminada: {os.path.basename(destino)} "
+                    f"({mb:.1f} MB)", ms)
+            elif "cancelada" in datos:
+                ms = 4000
+                self.player.aviso("Descarga cancelada.", ms)
+            else:
+                ms = 10000
+                self.player.aviso(f"La descarga falló: {datos}", ms)
+            self.after(ms + 500, self.player.muestra_placeholder)
+        elif self._desc_prog is not None:
+            if self.player._desc_visible:
+                try:
+                    estado = self._desc_prog
+                    hechos = estado.get("hechos", 0)
+                    total = estado.get("total", 0)
+                    pct = int(100 * hechos / total) if total else 0
+                    self.dl_pct.configure(text=f"{pct} %")
+                    self.dl_bar.set(max(0.0, min(1.0, pct / 100)))
+                    hilos = estado.get("hilos") or 0
+                    self.dl_hilos_lbl.configure(text=f"{hilos} hilos")
+                    self.dl_vel.configure(
+                        text="Velocidad total: "
+                             + _fmt_velocidad(estado.get("velocidad")))
+                    self.dl_eta.configure(
+                        text="restante "
+                             + _fmt_restante(estado.get("eta_s")))
+                    hilos_vel = estado.get("hilos_vel") or []
+                    for i, lbl in enumerate(self.dl_hilo_lbls):
+                        v = hilos_vel[i] if i < len(hilos_vel) else None
+                        lbl.configure(
+                            text=f"Hilo {i + 1} · "
+                                 + (_fmt_velocidad(v) if v is not None
+                                    else "—"))
+                except Exception:
+                    pass
         self._vigila_id = self.after(500, self._vigila)
 
     def _url_video(self, s):
@@ -761,12 +875,16 @@ class LiveApp(ctk.CTk):
                                  selectmode="extended", style="Dark.Treeview")
         self.tree.column("#0", width=290, stretch=True)
         self.tree.tag_configure("group", foreground=C["gold"])
+        self.tree.tag_configure("drop", background=C["hover"])
+        self._drag = None
         self._vs = ttk.Scrollbar(self._tw, orient="vertical", command=self.tree.yview,
                                  style="Dark.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=self._yscroll)   # auto-oculta la barra
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         self.tree.bind("<<TreeviewSelect>>", lambda e: self.on_channel())
         self.tree.bind("<Button-1>", self._on_tree_click)
+        self.tree.bind("<B1-Motion>", self._on_tree_drag)
+        self.tree.bind("<ButtonRelease-1>", self._on_tree_release)
         self.tree.bind("<Button-3>", self._on_tree_menu)
 
         # --- vídeo: TODO el panel derecho ---
@@ -791,6 +909,7 @@ class LiveApp(ctk.CTk):
         self.player.grid(row=0, column=0, sticky="nsew")
         self._vigila()   # empieza el latido general de Tk
         self._build_catchup()
+        self._build_descarga_ui()
 
         self.bind("<F11>", lambda e: self.toggle_fullscreen())
         self.bind("<Escape>", lambda e: self.toggle_fullscreen(False))
@@ -807,8 +926,12 @@ class LiveApp(ctk.CTk):
 
     def _build_catchup(self):
         a = self.player.actions
-        ctk.CTkLabel(a, text="⟲  Catch-up", text_color=C["muted"],
-                     font=font(11, "bold")).pack(side=tk.LEFT, padx=(14, 8))
+        self.catchup_lbl = ctk.CTkLabel(a, text="⟲  Catch-up  ▴",
+                                        text_color=C["muted"],
+                                        font=font(11, "bold"))
+        self.catchup_lbl.pack(side=tk.LEFT, padx=(14, 8))
+        self.catchup_lbl.configure(cursor="hand2")
+        self.catchup_lbl.bind("<Button-1>", lambda e: self._catch_toggle())
         for label, mins in [("-30m", 30), ("-1h", 60), ("-3h", 180),
                             ("-6h", 360), ("-12h", 720), ("-24h", 1440)]:
             ctk.CTkButton(a, text=label, width=46, height=28, corner_radius=8,
@@ -838,6 +961,49 @@ class LiveApp(ctk.CTk):
                       fg_color=C["accent"], hover_color=C["accent_hi"],
                       text_color="#ffffff", font=font(11, "bold"),
                       command=self.play_current).pack(side=tk.LEFT, padx=(8, 14))
+
+    def _build_descarga_ui(self):
+        """Panel propio de la descarga, dentro de la capa `desc` del vídeo."""
+        card = ctk.CTkFrame(self.player.desc.inner, fg_color=C["surface"],
+                            corner_radius=12)
+        card.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        self.dl_titulo = ctk.CTkLabel(
+            card, text="Descargando", font=font(13, "bold"),
+            text_color=C["text"], anchor="w", wraplength=620)
+        self.dl_titulo.pack(anchor="w", padx=18, pady=(14, 0))
+        fila = ctk.CTkFrame(card, fg_color="transparent")
+        fila.pack(fill=tk.X, padx=18, pady=(6, 0))
+        self.dl_pct = ctk.CTkLabel(fila, text="0 %", font=font(30, "bold"),
+                                   text_color=C["accent"], anchor="w")
+        self.dl_pct.pack(side=tk.LEFT)
+        bloque = ctk.CTkFrame(fila, fg_color="transparent")
+        bloque.pack(side=tk.RIGHT, anchor="e")
+        self.dl_hilos_lbl = ctk.CTkLabel(
+            bloque, text="4 hilos", font=font(11), text_color=C["muted"],
+            anchor="e")
+        self.dl_hilos_lbl.pack(anchor="e")
+        self.dl_vel = ctk.CTkLabel(
+            bloque, text="0,0 MB/s", font=font(13, "bold"),
+            text_color=C["text"], anchor="e")
+        self.dl_vel.pack(anchor="e")
+        self.dl_eta = ctk.CTkLabel(
+            bloque, text="restante —", font=font(11), text_color=C["muted"],
+            anchor="e")
+        self.dl_eta.pack(anchor="e")
+        self.dl_bar = ctk.CTkProgressBar(
+            card, height=16, corner_radius=8, progress_color=C["accent"],
+            fg_color=C["surface3"])
+        self.dl_bar.pack(fill=tk.X, padx=18, pady=(8, 4))
+        self.dl_bar.set(0)
+        fila_hilos = ctk.CTkFrame(card, fg_color="transparent")
+        fila_hilos.pack(fill=tk.X, padx=18, pady=(0, 14))
+        self.dl_hilo_lbls = []
+        for i in range(4):
+            lbl = ctk.CTkLabel(
+                fila_hilos, text=f"Hilo {i + 1} · —", font=font(10),
+                text_color=C["muted"], anchor="w")
+            lbl.pack(side=tk.LEFT, padx=(0, 16))
+            self.dl_hilo_lbls.append(lbl)
 
     # ------------------------------------------------------------------
     def load(self):
@@ -1926,6 +2092,11 @@ class LiveApp(ctk.CTk):
         self._mod_click = bool(event.state & 0x0005)   # Control(0x4) o Shift(0x1)
         # zona de la estrella (izquierda del nombre) -> favorito; nombre -> reproducir
         row = self.tree.identify_row(event.y)
+        self._drag = None
+        if (self.cat_key == "fav" and row.startswith("grp:")
+                and row != "grp:_ung"):
+            self._drag = {"src": int(row.split(":")[1]), "y0": event.y,
+                          "active": False}
         if not row or row.startswith("grp:"):
             return
         if self.tree.identify_column(event.x) != "#0":
@@ -2077,12 +2248,7 @@ class LiveApp(ctk.CTk):
             gi = int(iid.split(":")[1])
             j = gi + delta
             if 0 <= j < len(self.fav_groups):
-                self.fav_groups[gi], self.fav_groups[j] = \
-                    self.fav_groups[j], self.fav_groups[gi]
-                self._save_favs()
-                self.apply_filter()
-                if self.tree.exists(f"grp:{j}"):
-                    self.tree.selection_set(f"grp:{j}")
+                self.move_group(gi, j)
         else:
             gi = self._group_of(iid)
             if gi is None:
@@ -2097,6 +2263,65 @@ class LiveApp(ctk.CTk):
                 if self.tree.exists(iid):
                     self.tree.selection_set(iid)
                     self.tree.see(iid)
+
+    def move_group(self, src, dst):
+        """Pone el grupo src en la posición dst y lo deja seleccionado."""
+        if src == dst:
+            return
+        self.fav_groups.insert(dst, self.fav_groups.pop(src))
+        self._save_favs()
+        self._refresh_move_menu()
+        self.apply_filter()
+        if self.tree.exists(f"grp:{dst}"):
+            self.tree.selection_set(f"grp:{dst}")
+
+    def _drop_target(self, y):
+        """Índice del grupo que hay bajo la altura y del árbol."""
+        last = len(self.fav_groups) - 1
+        row = self.tree.identify_row(y)
+        if not row:
+            return 0 if y < 0 else last
+        if not row.startswith("grp:"):
+            row = self.tree.parent(row)
+        if row == "grp:_ung":
+            return last
+        return int(row.split(":")[1])
+
+    def _set_drop_mark(self, d, gi):
+        """Resalta solo la fila del grupo gi (None quita el resalte)."""
+        old = d.get("mark")
+        if old and self.tree.exists(old):
+            self.tree.item(old, tags=("group",))
+        iid = f"grp:{gi}" if gi is not None else None
+        if iid and self.tree.exists(iid):
+            self.tree.item(iid, tags=("group", "drop"))
+        d["mark"] = iid
+
+    def _on_tree_drag(self, event):
+        d = self._drag
+        if not d or self.cat_key != "fav":
+            return
+        if not d["active"]:
+            if abs(event.y - d["y0"]) <= DRAG_THRESHOLD_PX:
+                return
+            d["active"] = True
+            self.tree.configure(cursor=DRAG_CURSOR)
+        # cerca de un borde se desplaza para alcanzar grupos fuera de vista
+        if event.y < DRAG_EDGE_PX:
+            self.tree.yview_scroll(-1, "units")
+        elif event.y > self.tree.winfo_height() - DRAG_EDGE_PX:
+            self.tree.yview_scroll(1, "units")
+        self._set_drop_mark(d, self._drop_target(event.y))
+        return "break"
+
+    def _on_tree_release(self, event):
+        d, self._drag = self._drag, None
+        if not d or not d["active"]:
+            return
+        self._set_drop_mark(d, None)
+        self.tree.configure(cursor="")
+        self.move_group(d["src"], self._drop_target(event.y))
+        return "break"
 
     def _group_of(self, cid):
         cid = str(cid)
@@ -2174,6 +2399,10 @@ class LiveApp(ctk.CTk):
         if actual is not None and str(actual.get("stream_id")) == str(s.get("stream_id")):
             self.current_stream = s
             return
+        # Cambiar de canal cierra el cuadrante de catch-up del anterior. Va
+        # después del retorno de "mismo canal" porque los repintados de la
+        # lista reemiten esta función sin cambiar de canal.
+        self._catch_cierra()
         self.current_stream = s
         # El usuario ha elegido: el arranque automático ya no pinta nada. Sin
         # esto, con la lista todavía creciendo, elegir un canal a los 0,6 s y
@@ -2504,6 +2733,7 @@ class LiveApp(ctk.CTk):
         self.player.set_ontop(self._ontop)
 
     def play_current(self):
+        self._cancela_descarga()
         s = self._selected() or self.current_stream
         if not s:
             return
@@ -2512,14 +2742,16 @@ class LiveApp(ctk.CTk):
         self.player.play(self._url_video(s), title=s.get("name", ""), live=True)
 
     def play_catchup(self, minutes_back):
+        self._cancela_descarga()
         s = self.current_stream or self._selected()
         if not s:
             return
         minutes_back = int(minutes_back)
         self._catchup_min = minutes_back
-        start_dt = datetime.now() - timedelta(minutes=minutes_back)
+        start_dt = self.client.a_hora_servidor(
+            datetime.now() - timedelta(minutes=minutes_back))
         start = start_dt.strftime("%Y-%m-%d:%H-%M")
-        url = self.client.timeshift_url(s["stream_id"], start, minutes_back + 240)
+        url = self.client.timeshift_url(s["stream_id"], start, minutes_back + MARGEN_CATCHUP)
         eti = (f"-{minutes_back // 60}h"
                if minutes_back % 60 == 0 and minutes_back >= 60
                else f"-{minutes_back}m")
@@ -2540,6 +2772,361 @@ class LiveApp(ctk.CTk):
             self.play_current()
         else:
             self.play_catchup(min(m, 10080))         # tope: 7 días
+
+    def _catch_toggle(self):
+        if self._catch_abierto:
+            self._catch_cierra()
+        else:
+            self._catch_abre()
+
+    def _catch_abre(self):
+        """Despliega el cuadrante horario del canal con archivo."""
+        s = self.current_stream or self._selected()
+        if not s or str(s.get("tv_archive")) != "1":
+            return
+        self._catch_s = s
+        self._catch_ini = None
+        self._catch_fin = None
+        if self._catch_panel is None:
+            self._catch_panel = ctk.CTkFrame(
+                self.player.bottom.inner, fg_color="transparent")
+        panel = self._catch_panel
+        panel.pack(side=tk.TOP, fill=tk.BOTH, expand=True,
+                   before=self.player.actions)
+        for w in panel.winfo_children():
+            w.destroy()
+        self._catch_celdas = []
+        self._catch_no = set()
+        self._catch_hover = None
+        self._catch_dia_lbls = {}
+        self._catch_hora_lbls = {}
+        dias = catchup.dias(s.get("tv_archive_duration"))
+        ahora = datetime.now()
+        rejilla = tk.Frame(panel, bg=C["overlay"])
+        self._catch_rejilla = rejilla
+        # La rejilla se reparte todo el ancho y todo el alto disponible: la
+        # columna de las horas es fija y los días se quedan con lo demás.
+        rejilla.columnconfigure(0, weight=0, minsize=46)
+        for j in range(len(dias)):
+            rejilla.columnconfigure(j + 1, weight=1)
+        rejilla.rowconfigure(0, weight=0)
+        for fila in range(24):
+            rejilla.rowconfigure(fila + 1, weight=1)
+        # Esquina vacía y una cabecera por día, del más antiguo a hoy.
+        tk.Label(rejilla, text="", bg=C["overlay"]).grid(
+            row=0, column=0, sticky="nsew", padx=1)
+        for j, d in enumerate(dias):
+            cab = tk.Label(rejilla, text=catchup.etiqueta_dia(d),
+                           bg=C["overlay"], fg=C["text"],
+                           font=("Segoe UI", 11, "bold"))
+            cab.grid(row=0, column=j + 1, sticky="nsew", padx=1,
+                     pady=(2, 2))
+            self._catch_dia_lbls[d] = cab
+        for fila in range(24):
+            lbl_hora = tk.Label(rejilla, text=f"{fila:02d}",
+                                bg=C["overlay"], fg=C["muted"],
+                                font=("Segoe UI", 11))
+            lbl_hora.grid(row=fila + 1, column=0, sticky="e", padx=(8, 10))
+            self._catch_hora_lbls[fila] = lbl_hora
+            for j, d in enumerate(dias):
+                momento = datetime(d.year, d.month, d.day, fila)
+                hay = catchup.disponible(momento, ahora, len(dias))
+                celda = tk.Label(
+                    rejilla, width=1, height=1,
+                    bg=C["surface2"] if hay else C["surface"],
+                    bd=0, highlightthickness=1,
+                    highlightbackground=(C["surface3"] if hay
+                                         else C["overlay"]))
+                celda.grid(row=fila + 1, column=j + 1, sticky="nsew",
+                           padx=1, pady=1)
+                if hay:
+                    celda.configure(cursor="hand2", fg=C["text"],
+                                    font=("Segoe UI", 10, "bold"))
+                    celda.bind("<Button-1>",
+                               lambda e, m=momento: self._catch_celda(m))
+                    celda.bind(
+                        "<Enter>",
+                        lambda e, m=momento, w=celda: self._catch_entra(m, w))
+                    celda.bind("<Leave>",
+                               lambda e, w=celda: self._catch_sale(w))
+                self._catch_celdas.append((celda, momento, hay))
+                if not hay:
+                    self._catch_no.add(momento)
+        # La rejilla se pinta por horas, pero la selección se interpreta como
+        # una franja continua: se guarda en orden cronológico.
+        self._catch_celdas.sort(key=lambda c: c[1])
+        # El pie se crea ANTES de empaquetar la rejilla y va abajo: así la
+        # rejilla ocupa el resto del alto.
+        pie = ctk.CTkFrame(panel, fg_color="transparent")
+        pie.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 4), padx=(10, 10))
+        self._catch_sel_lbl = ctk.CTkLabel(
+            pie, text="Pincha una hora para verla", font=font(12),
+            text_color=C["muted"])
+        self._catch_sel_lbl.pack(side=tk.LEFT, padx=(8, 0))
+        self._catch_modo_var = tk.BooleanVar(value=False)
+        self._catch_modo_sw = ctk.CTkSwitch(
+            pie, text="Modo descarga", variable=self._catch_modo_var,
+            command=self._catch_modo_cambia, font=font(12),
+            text_color=C["text"], progress_color=C["accent"],
+            fg_color=C["surface3"], button_color=C["text"],
+            button_hover_color=C["text"])
+        self._catch_modo_sw.pack(side=tk.LEFT, padx=(10, 0))
+        self._catch_btn = ctk.CTkButton(
+            pie, text="Guardar vídeo…", width=150, height=32, corner_radius=8,
+            fg_color=C["surface2"], hover_color=C["surface2"],
+            text_color=C["faint"], font=font(12, "bold"), state="disabled",
+            command=self._catch_descarga)
+        self._catch_btn.pack(side=tk.RIGHT, padx=(6, 4))
+        ctk.CTkButton(pie, text="Limpiar", width=84, height=32,
+                      corner_radius=6, fg_color=C["surface2"],
+                      hover_color=C["surface3"], text_color=C["text"],
+                      font=font(12), command=self._catch_limpia).pack(
+                          side=tk.RIGHT)
+        rejilla.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self._catch_abierto = True
+        self.catchup_lbl.configure(text="⟲  Catch-up  ▾")
+        self._catch_pinta()
+        # El panel ocupa todo el alto del vídeo; el margen lo pone la barra.
+        self.player.set_extra_fill(True)
+
+    def _catch_cierra(self):
+        if not self._catch_abierto:
+            return
+        self._catch_abierto = False
+        if self._catch_panel:
+            self._catch_panel.pack_forget()
+        self.player.set_extra_fill(False)
+        self.catchup_lbl.configure(text="⟲  Catch-up  ▴")
+        self._catch_ini = self._catch_fin = None
+        self._catch_hover = None
+
+    def _catch_entra(self, momento, celda):
+        self._catch_hover = (momento, celda)
+        self._catch_pinta()
+
+    def _catch_sale(self, celda):
+        if self._catch_hover and self._catch_hover[1] is celda:
+            self._catch_hover = None
+            celda.configure(text="")
+            self._catch_pinta()
+
+    def _catch_celda(self, momento):
+        """Un clic en una celda: reproducir, o marcar si el modo descarga está
+        encendido."""
+        if momento in self._catch_no:
+            return
+        if self._catch_modo_var.get():
+            self._catch_clic(momento)
+        else:
+            self._catch_reproduce(momento)
+
+    def _catch_modo_cambia(self):
+        # Cambiar de modo reinicia la selección: no se arrastra media franja.
+        self._catch_ini = self._catch_fin = None
+        self._catch_pinta()
+
+    def _catch_reproduce(self, momento):
+        """Reproduce el día y la hora elegidos en el cuadrante."""
+        s = self._catch_s
+        if not s:
+            return
+        self._cancela_descarga()
+        start = self.client.a_hora_servidor(momento).strftime("%Y-%m-%d:%H-%M")
+        minutos = max(0, int((datetime.now() - momento).total_seconds() // 60))
+        url = self.client.timeshift_url(s["stream_id"], start, minutos + MARGEN_CATCHUP)
+        self._catchup_min = minutos
+        titulo = f"{s.get('name','')} · catch-up {momento:%d/%m %H:%M}"
+        self._catch_cierra()
+        self.player.play(url, title=titulo, live=False)
+
+    def _catch_clic(self, momento):
+        if self._catch_ini is None:
+            self._catch_ini = momento
+            self._catch_fin = None
+        elif self._catch_fin is None:
+            self._catch_fin = momento
+        else:
+            self._catch_ini = momento
+            self._catch_fin = None
+        self._catch_pinta()
+
+    def _catch_pinta(self):
+        """Colorea las celdas, el hover y actualiza el texto del pie."""
+        ini, fin = self._catch_ini, self._catch_fin
+        if ini and fin:
+            lo, hi = min(ini, fin), max(ini, fin)
+        else:
+            lo = hi = ini
+        for celda, momento, hay in self._catch_celdas:
+            if not hay:
+                continue          # las no disponibles conservan su gris
+            color = C["hover"] if ini and lo <= momento <= hi else C["surface2"]
+            if ini and momento in (ini, fin):
+                color = C["accent"]
+            celda.configure(bg=color, text="")
+        # Los extremos de la franja llevan dentro su etiqueta completa.
+        if ini:
+            inicio = f"{catchup.etiqueta_dia(ini.date())} {ini:%H:%M}"
+            for celda, momento, hay in self._catch_celdas:
+                if not hay:
+                    continue
+                if momento == ini:
+                    celda.configure(
+                        text=("Inicio y fin: " if fin == ini else "Inicio: ")
+                             + inicio,
+                        fg="#ffffff", font=("Segoe UI", 9, "bold"))
+                elif fin and momento == fin:
+                    fin_txt = (f"{catchup.etiqueta_dia(fin.date())} "
+                               f"{fin:%H:%M}")
+                    celda.configure(text="Fin: " + fin_txt, fg="#ffffff",
+                                    font=("Segoe UI", 9, "bold"))
+        # El hover manda sobre la selección: cuadrado teal con su día y hora.
+        if self._catch_hover:
+            momento, celda = self._catch_hover
+            try:
+                celda.configure(
+                    bg=C["teal"], fg=C["video"],
+                    font=("Segoe UI", 10, "bold"),
+                    text=f"{catchup.etiqueta_dia(momento.date())} "
+                         f"{momento:%H:%M}")
+            except Exception:
+                pass
+        # Cabeceras: primero las normales y después las del hover en teal.
+        for lbl in self._catch_dia_lbls.values():
+            try:
+                lbl.configure(fg=C["text"])
+            except Exception:
+                pass
+        for lbl in self._catch_hora_lbls.values():
+            try:
+                lbl.configure(fg=C["muted"])
+            except Exception:
+                pass
+        if self._catch_hover:
+            momento = self._catch_hover[0]
+            try:
+                self._catch_dia_lbls[momento.date()].configure(fg=C["teal"])
+            except Exception:
+                pass
+            try:
+                self._catch_hora_lbls[momento.hour].configure(fg=C["teal"])
+            except Exception:
+                pass
+        if self._catch_hover:
+            momento = self._catch_hover[0]
+            if self._catch_modo_var.get():
+                if ini is None:
+                    accion = "clic para el inicio"
+                elif fin is None:
+                    accion = "clic para el final"
+                else:
+                    accion = "clic para otra franja"
+            else:
+                accion = "clic para verlo"
+            texto = (f"{catchup.etiqueta_dia(momento.date())} "
+                     f"{momento:%H:%M} — {accion}")
+            self._catch_sel_lbl.configure(text=texto, text_color=C["teal"])
+        else:
+            if not ini:
+                texto = ("Modo descarga · pincha la hora de inicio"
+                         if self._catch_modo_var.get()
+                         else "Pincha una hora para verla")
+            elif not fin:
+                texto = (f"Inicio: {catchup.etiqueta_dia(ini.date())} "
+                         f"{ini:%H:%M} · pincha la hora final")
+            else:
+                _, minutos = catchup.franja(ini, fin)
+                texto = (f"Inicio: {catchup.etiqueta_dia(ini.date())} "
+                         f"{ini:%H:%M} → Fin: "
+                         f"{catchup.etiqueta_dia(fin.date())} {fin:%H:%M} · "
+                         f"{minutos // 60} h")
+            self._catch_sel_lbl.configure(text=texto, text_color=C["muted"])
+        puede = bool(self._catch_modo_var.get() and ini and fin)
+        self._catch_btn.configure(
+            state="normal" if puede else "disabled",
+            fg_color=C["accent"] if puede else C["surface2"],
+            hover_color=C["accent_hi"] if puede else C["surface2"],
+            text_color="#ffffff" if puede else C["faint"])
+
+    def _catch_limpia(self):
+        self._catch_ini = self._catch_fin = None
+        self._catch_pinta()
+
+    def _catch_descarga(self):
+        # Guardarraíl: descargar solo cuando el modo descarga está encendido.
+        if not self._catch_modo_var.get():
+            return
+        if self._desc_hilo is not None and self._desc_hilo.is_alive():
+            messagebox.showinfo("Descarga", "Ya hay una descarga en curso.")
+            return
+        s = self._catch_s
+        if not s or not self._catch_ini or not self._catch_fin:
+            return
+        fin = self._catch_fin
+        start, minutos = catchup.franja(self._catch_ini, fin)
+        start = self.client.a_hora_servidor_texto(start)
+        url = self.client.timeshift_url(s["stream_id"], start, minutos)
+        base = re.sub(r"[^\w\- ]", "", s.get("name", "")).strip()[:40]
+        inicial = (f"{base or 'canal'} {self._catch_ini:%Y%m%d-%H%M} a "
+                   f"{fin:%Y%m%d-%H%M}.ts")
+        destino = filedialog.asksaveasfilename(
+            parent=self, title="Guardar la franja de catch-up",
+            defaultextension=".ts", filetypes=[("Vídeo MPEG-TS", "*.ts")],
+            initialfile=inicial)
+        if not destino:
+            return
+        self._catch_cierra()
+        self._descarga_arranca(url, destino, minutos)
+
+    def _descarga_arranca(self, url, destino, minutos):
+        """Descarga rápida en un hilo; el latido pinta el progreso."""
+        if self._desc_hilo is not None and self._desc_hilo.is_alive():
+            messagebox.showinfo("Descarga", "Ya hay una descarga en curso.")
+            return
+        self.player.stop()   # la descarga abre sus conexiones: una a la vez
+        self.player.oculta_placeholder()
+        self._desc_cancelar = threading.Event()
+        self._desc_prog = None
+        self._desc_fin = None
+        ua = self.cfg.get("user_agent", "VLC/3.0.20 LibVLC/3.0.20")
+        # 4x la duración + 10 minutos, mínimo 30: margen amplio para redes lentas.
+        max_s = max(1800, minutos * 240 + 600)
+        self.dl_titulo.configure(
+            text=f"Descargando {os.path.basename(destino)}")
+        self.dl_pct.configure(text="0 %")
+        self.dl_bar.set(0)
+        self.dl_hilos_lbl.configure(text="4 hilos")
+        self.dl_vel.configure(text="0,0 MB/s")
+        self.dl_eta.configure(text="restante —")
+        for i, lbl in enumerate(self.dl_hilo_lbls):
+            lbl.configure(text=f"Hilo {i + 1} · —")
+        self.player.muestra_descarga(True)
+
+        def trabaja():
+            try:
+                self.player.espera_entrada_libre()
+                datos = descarga.descarga_hls(
+                    url, destino, user_agent=ua,
+                    on_progreso=self._desc_progreso,
+                    cancelado=self._desc_cancelar, max_s=max_s)
+                self._desc_fin = (True, destino, datos)
+            except Exception as e:
+                self._desc_fin = (False, destino, str(e))
+
+        self._desc_hilo = threading.Thread(target=trabaja, daemon=True)
+        self._desc_hilo.start()
+
+    def _desc_progreso(self, estado):
+        # Lo llama el hilo de descarga: NO se toca Tk aquí.
+        self._desc_prog = estado
+
+    def _cancela_descarga(self):
+        if self._desc_cancelar is not None:
+            self._desc_cancelar.set()
+        try:
+            self.player.muestra_descarga(False)
+        except Exception:
+            pass
 
     def export_m3u(self):
         if not self.all_streams:
@@ -2573,6 +3160,11 @@ class LiveApp(ctk.CTk):
             save_config(self.cfg)
         except Exception:
             pass
+        if self._desc_cancelar is not None:
+            try:
+                self._desc_cancelar.set()
+            except Exception:
+                pass
         try:
             self.player.release()
         except Exception:

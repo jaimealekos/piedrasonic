@@ -24,6 +24,10 @@ de la casa—, pero un corte a voluntad no hay otra manera de conseguirlo.
 | `listas_guardadas.py` | Que se guarden las diez últimas listas, que roten sin pisarse y que recuperar una vieja ponga **sus** canales. Llama a `_guarda_cache()`, no imita la rotación: la primera versión la imitaba y pasó en verde con la función sin escribir. |
 | `cartel_carga.py` | Que el cartel «Pidiendo los canales…» se quite al terminar la descarga, incluso con la vista en «Favoritos». |
 | `interfaz.py` | El panel de ajustes, el modo edición de categorías y el arranque. Con un panel Xtream falso: ni servidor de verdad ni ffmpeg. |
+| `favoritos_arrastre.py` | Reordenar grupos de favoritos arrastrándolos: destino bajo el puntero, clic sin mover, «Sin grupo» y el final llevan al último puesto, y subir/bajar con los botones sigue yendo. Con un panel Xtream falso. |
+| `catchup_cuadrante.py` | Días y horas del archivo de un canal, la franja elegida, la URL de timeshift y el desfase de hora del panel, con un «ahora» fijo. Sin red ni ventana. |
+| `catchup_cuadrante_interfaz.py` | El cuadrante en la ventana: alto completo, hover con día/hora, clic que reproduce, switch de modo descarga, selección inicio/fin, panel de descarga y puente hilo→latido. Panel Xtream falso; sin red exterior ni ffmpeg. |
+| `descarga_hls.py` | El descargador de franjas: 8 segmentos en paralelo y en orden, estado por hilo, lista maestra y relativa, TS directo, reintentos 5xx, fMP4, AES-128, `max_s`, cancelación con segmento lento y saneado de credenciales. Origen falso local. |
 
 El vídeo de pruebas (`fuente.ts`, `fuente-otra.ts`) **no se versiona**: son 30
 MB y se fabrican solos con ffmpeg la primera vez. Lo que se graba va a
@@ -66,6 +70,10 @@ python pruebas\listas_guardadas.py
 
 ```bash
 python pruebas\interfaz.py
+python pruebas\favoritos_arrastre.py
+python pruebas\catchup_cuadrante.py
+python pruebas\catchup_cuadrante_interfaz.py
+python pruebas\descarga_hls.py
 ```
 
 ## Qué comprueba, y por qué eso
