@@ -47,7 +47,7 @@ def main():
     settings.CONFIG_PATH = os.path.join(tmp, "config.json")
     settings.save_config({
         "server": "http://127.0.0.1:9", "username": "u", "password": "p",
-        "load_on_start": False, "vpn": False, "muted": True,
+        "load_on_start": False, "muted": True,
         "catchup_buffer_min": 3})
     import iptv_player as app
     app.CACHE_PATH = os.path.join(tmp, "cache.json")

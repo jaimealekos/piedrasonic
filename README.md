@@ -20,22 +20,21 @@ Xtream configurada.
 - Catálogo de canales por categorías, EPG y actualización desde el panel.
 - Favoritos con grupos; los grupos se reordenan arrastrando y los canales se
   mueven entre grupos.
-- Catch-up/timeshift con cuadrante de días y horas, reproducción directa por
-  hora y descarga de franjas en paralelo.
+- Catch-up/timeshift con cuadrante de días y horas, reproducción con caché
+  local progresiva y descarga de franjas en paralelo.
 - Grabación del canal en curso con tolerancia a cortes y exportación M3U.
 - Interfaz CustomTkinter con VLC embebido y controles superpuestos.
 
-## Novedades de la 0.2
+## Novedades de la 0.3
 
-- **Cuadrante de catch-up** a pantalla completa: días y horas con el nombre
-  completo del día; un clic reproduce ese momento y, al pasar el ratón, la
-  celda se marca con su día y hora.
-- **Modo descarga**: dos clics marcan la franja y **Guardar vídeo…** la baja en
-  paralelo, sin reproducirla; el panel muestra porcentaje, barra, velocidad de
-  cada hilo y tiempo restante.
-- **Hora del panel**: el catch-up se pide en la hora del panel, no en la del
-  PC (antes podía ir una hora desplazado).
-- **Favoritos**: los grupos se pueden reordenar arrastrando.
+- **Caché local en catch-up**: al abrir un momento del archivo, el vídeo se
+  descarga por trozos a un fichero temporal que crece mientras se ve, sin
+  depender del servidor en tiempo real. El buffer se ajusta en Ajustes (5
+  minutos por defecto); si la caché no llega a arrancar, sigue por timeshift
+  directo.
+- **Franja exacta en modo descarga**: además de marcar dos horas con el ratón,
+  se escriben inicio y fin con minutos (`dd/mm HH:MM`, mínimo 1 minuto) dentro
+  del archivo del canal; la hora en curso se corta en el minuto actual.
 
 ![Cuadrante de catch-up con una franja de descarga marcada](screenshots/cuadrante.png)
 

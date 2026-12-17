@@ -22,11 +22,12 @@ El flujo de arranque, en orden:
 
 | Módulo | Nivel | Responsabilidad |
 |---|---|---|
-| `iptv_player.pyw` | normal | Aplicación completa: ventana, listas, favoritos, cuadrante y descarga de catch-up, atajos (~3500 líneas). |
+| `iptv_player.pyw` | normal | Aplicación completa: ventana, listas, favoritos, cuadrante, caché y descarga de catch-up, atajos (~3500 líneas). |
 | `xtream.py` | normal | Cliente del protocolo Xtream Codes (autenticación, listas, EPG, catch-up y hora del panel). |
 | `player.py` | normal | Reproductor VLC embebido, grabación y capas del panel de descarga. |
-| `catchup.py` | trivial | Días, horas, disponibilidad y franja del archivo de catch-up. |
+| `catchup.py` | trivial | Días, horas, disponibilidad, rango exacto y franja del archivo de catch-up. |
 | `descarga.py` | normal | Descarga HLS por segmentos en paralelo, sin reproducir. |
+| `cache_catchup.py` | normal | Caché local progresiva del catch-up: trozos HLS concatenados en un TS temporal que crece. |
 | `settings.py` | normal | Cuenta del usuario y rutas de datos; carga y guarda `config.json`. |
 | `theme.py` | trivial | Colores y tipografías. |
 | `registro.py` | trivial | Cuaderno CSV de conexiones para diagnóstico. |
@@ -59,7 +60,18 @@ Las razones detrás del código, que no se deducen leyéndolo:
   PC. El cuadrante se sigue mostrando en hora local.
 - **Cuadrante de catch-up**: días en columnas y 24 horas en filas; un clic
   reproduce ese momento, el hover pinta la celda con su día y hora, y con
-  «Modo descarga» se marcan inicio y fin para bajar la franja.
+  «Modo descarga» se marcan inicio y fin (dos clics, o fecha y hora exactas en
+  `dd/mm HH:MM`, mínimo 1 minuto) para bajar la franja. La hora en curso se
+  corta en el minuto actual, nunca en el futuro.
+- **Caché del catch-up**: `cache_catchup.py` baja la franja por trozos de
+  `buffer_min` minutos con `descarga_hls` y los añade a un `cache.ts` temporal
+  que crece; el reproductor lo abre como VOD (`live=False`). El primer trozo es
+  el buffer (configurable en Ajustes, 1..30 minutos, 5 por defecto); los
+  siguientes se piden solo cuando la posición de reproducción se acerca, de
+  modo que el adelanto no pasa de dos trozos. Si el primer trozo falla, la app
+  avisa y cae al timeshift directo con un margen; si falla más tarde, avisa y
+  suelta la caché. La franja llega hasta el momento de pedirla y los
+  temporales se borran al cancelar o cerrar.
 - **Descarga en paralelo**: `descarga.py` pide la lista HLS y sus segmentos
   TS con varios hilos, escribe en orden en un `.part` y lo renombra al
   acabar; se para el vídeo para no abrir dos conexiones. Rechaza AES-128 y
@@ -75,7 +87,8 @@ si ahí no se puede escribir), con valores por defecto documentados en
   a propósito: así la configuración se lleva a otro ordenador copiando la
   carpeta. `config.json` no se versiona.
 - **Preferencias**: favoritos y sus grupos, última lista, geometría de ventana,
-  volumen y silencio, categorías ocultas.
+  volumen y silencio, categorías ocultas y buffer del catch-up
+  (`catchup_buffer_min`, 1..30 minutos, 5 por defecto).
 
 ## 5. Build
 
