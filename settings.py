@@ -132,6 +132,8 @@ def load_config():
     cfg.setdefault("username", "")
     cfg.setdefault("user_agent", DEFAULT_UA)
     cfg.setdefault("load_on_start", True)   # pedir la lista al abrir el programa
+    # Minutos de buffer/trozo al reproducir catch-up (1..30; la app lo sanea).
+    cfg.setdefault("catchup_buffer_min", 5)
     cfg["password"] = unprotect(cfg.get("password", ""))   # en memoria, en claro
     return cfg
 

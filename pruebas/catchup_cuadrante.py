@@ -70,6 +70,52 @@ def test_franja():
     print("[OK] franja() formatea, ordena y cruza días")
 
 
+def _lanza_valueerror(func, *args):
+    try:
+        func(*args)
+    except ValueError:
+        return True
+    return False
+
+
+def test_desde_texto():
+    """desde_texto() lee dd/mm HH:MM y devuelve el año de los días."""
+    dias = [date(2026, 12, d) for d in range(7, 12)]
+    assert catchup.desde_texto("09/12 10:30", dias) == \
+        datetime(2026, 12, 9, 10, 30), "09/12 10:30 debe dar el 9 a las 10:30"
+    assert catchup.desde_texto("9/12 9:05", dias) == \
+        datetime(2026, 12, 9, 9, 5), "debe aceptar día y hora con un dígito"
+    assert catchup.desde_texto("07/12 00:00", dias) == \
+        datetime(2026, 12, 7, 0, 0), "el primer día a las 00:00 es límite"
+    assert catchup.desde_texto("11/12 23:59", dias) == \
+        datetime(2026, 12, 11, 23, 59), "el último día a las 23:59 es límite"
+    assert catchup.formato_campo(datetime(2026, 12, 9, 10, 30)) == \
+        "09/12 10:30", "formato_campo() debe rellenar con ceros"
+    for malo in ("", "09/12", "09/12 24:00", "09/12 10:60",
+                 "09-12 10:00", "09/12 10:00 extra", "12/12 10:00"):
+        assert _lanza_valueerror(catchup.desde_texto, malo, dias), \
+            f"desde_texto({malo!r}) debe lanzar ValueError"
+    print("[OK] desde_texto() parsea, valida límites y rechaza lo malo")
+
+
+def test_minutos_entre():
+    """minutos_entre() cuenta minutos exactos y exige al menos uno."""
+    assert catchup.minutos_entre(datetime(2026, 12, 9, 10, 0),
+                                 datetime(2026, 12, 9, 10, 1)) == 1
+    assert catchup.minutos_entre(datetime(2026, 12, 9, 10, 0),
+                                 datetime(2026, 12, 9, 12, 0)) == 120
+    igual = datetime(2026, 12, 9, 10, 0)
+    assert _lanza_valueerror(catchup.minutos_entre, igual, igual), \
+        "inicio y fin iguales deben lanzar ValueError"
+    assert _lanza_valueerror(
+        catchup.minutos_entre, datetime(2026, 12, 9, 12, 0),
+        datetime(2026, 12, 9, 10, 0)), "fin anterior debe lanzar ValueError"
+    assert _lanza_valueerror(
+        catchup.minutos_entre, datetime(2026, 12, 9, 10, 0),
+        datetime(2026, 12, 9, 10, 0, 30)), "menos de un minuto debe fallar"
+    print("[OK] minutos_entre() cuenta y exige 1 minuto")
+
+
 def test_url():
     """La URL de timeshift del cliente coincide con el formato del panel."""
     cliente = XtreamClient("https://panel.example", "u", "p")
@@ -115,6 +161,8 @@ def main():
         test_dias()
         test_disponible()
         test_franja()
+        test_desde_texto()
+        test_minutos_entre()
         test_url()
         test_etiqueta_dia()
         test_hora_servidor()

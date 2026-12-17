@@ -52,12 +52,13 @@ def disponible(momento, ahora, n_dias):
 
 
 def franja(ini, fin=None):
-    """Inicio y minutos de una franja de celdas horarias.
+    """Inicio y minutos de una franja de celdas horarias (API heredada).
 
     `ini` y `fin` son inicios de hora; sin `fin` la franja es solo esa hora.
     Cada celda cuenta la hora entera (la misma celda son 60 minutos). Si los
-    extremos vienen al revés se ordenan.
-    """
+    extremos vienen al revés se ordenan. La aplicación ya no la usa para
+    descargar: la fila de fecha/hora y el tramo exacto van por `minutos_entre`;
+    se conserva para quien trabaje con horas enteras."""
     if fin is None:
         fin = ini
     if fin < ini:
@@ -69,3 +70,40 @@ def franja(ini, fin=None):
 def etiqueta_dia(d):
     """Etiqueta del día, p. ej. 'Miércoles 09/12'."""
     return f"{_DIAS[d.weekday()]} {d.day:02d}/{d.month:02d}"
+
+
+def desde_texto(texto, dias):
+    """'dd/mm HH:MM' -> datetime del día de `dias` que coincide.
+
+    Mismo día y mes; el año sale de `dias`. ValueError si el formato no vale
+    o la fecha no está en `dias`.
+    """
+    if not isinstance(texto, str):
+        raise ValueError("Formato: dd/mm HH:MM")
+    partes = texto.split()
+    if len(partes) != 2:
+        raise ValueError("Formato: dd/mm HH:MM")
+    try:
+        dt = datetime.strptime(texto, "%d/%m %H:%M")
+    except ValueError:
+        raise ValueError("Formato: dd/mm HH:MM") from None
+    for d in dias:
+        if d.day == dt.day and d.month == dt.month:
+            return datetime(d.year, d.month, d.day, dt.hour, dt.minute)
+    raise ValueError("La fecha no está en el archivo disponible")
+
+
+def minutos_entre(ini, fin):
+    """Minutos exactos de [ini, fin): exige fin > ini y al menos 1 minuto."""
+    total = (fin - ini).total_seconds()
+    if total <= 0:
+        raise ValueError("El fin debe ser posterior al inicio")
+    minutos = int(total // 60)
+    if minutos < 1:
+        raise ValueError("La franja mínima es de 1 minuto")
+    return minutos
+
+
+def formato_campo(dt):
+    """Texto de fecha/hora para los campos de la fila: 'dd/mm HH:MM'."""
+    return dt.strftime("%d/%m %H:%M")

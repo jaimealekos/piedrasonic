@@ -61,11 +61,12 @@ contraseña; la cuenta se valida contra el panel antes de guardarse.
 - **★** añade o quita el canal de *Favoritos*. En esa vista se crean grupos y se
   mueven canales entre ellos; el orden de los grupos se cambia arrastrando.
 - **⟲ Catch-up** abre el cuadrante del archivo del canal: días en columnas y 24
-  horas en filas. Un clic en una hora reproduce ese momento; el hover muestra
-  la celda con su día y hora. **Modo descarga** activa la selección de una
-  franja (inicio y fin; la misma hora vale por una hora) y **Guardar vídeo…**
-  descarga los segmentos en paralelo, parando el vídeo para no abrir dos
-  conexiones. Poner otro canal cancela la descarga.
+  horas en filas. Un clic en una hora reproduce ese momento con una caché local
+  progresiva (el buffer se ajusta en Ajustes; 5 minutos por defecto); el hover
+  muestra la celda con su día y hora. **Modo descarga** activa la selección de
+  una franja (dos clics, o inicio y fin exactos en `dd/mm HH:MM`, mínimo 1
+  minuto) y **Guardar vídeo…** descarga los segmentos en paralelo, parando el
+  vídeo para no abrir dos conexiones. Poner otro canal cancela la descarga.
 - **●** inicia o detiene la grabación del canal en curso; el fichero queda en la
   carpeta de datos.
 - **Exportar M3U** genera una lista con los canales visibles (o con todos) para

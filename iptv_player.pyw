@@ -28,6 +28,7 @@ import registro
 import settings
 import catchup
 import descarga
+import cache_catchup
 from settings import load_config, save_config
 
 APP_DIR = settings.DATA_DIR                      # datos del usuario (escribible)
@@ -75,6 +76,16 @@ def _fmt_restante(s):
     if s < 3600:
         return "%02d:%02d" % (s // 60, s % 60)
     return f"{s // 3600} h {(s % 3600) // 60:02d} min"
+
+
+def _fmt_duracion(minutos):
+    """Duración legible: `N h`, `N min` o `H h MM min`."""
+    minutos = int(minutos)
+    if minutos % 60 == 0:
+        return f"{minutos // 60} h"
+    if minutos < 60:
+        return f"{minutos} min"
+    return f"{minutos // 60} h {minutos % 60:02d} min"
 
 
 ICON = os.path.join(RES_DIR, "icon.ico")
@@ -388,8 +399,15 @@ class LiveApp(ctk.CTk):
         self._desc_prog = None        # dict de estado que deja el hilo; lo lee el latido
         self._desc_fin = None         # (ok, destino, datos) al acabar
         self._desc_cancelar = None    # threading.Event de la descarga en curso
-        self._catch_ini = None        # hora de inicio elegida en el cuadrante
-        self._catch_fin = None        # hora final elegida
+        # Caché progresiva del catch-up en curso.
+        self._cache = None
+        self._cache_arrancado = False
+        self._cache_titulo = ""
+        self._cache_s = None
+        self._cache_inicio = None
+        self._cache_viejas = []
+        self._catch_ini = None        # inicio real (datetime) de la franja
+        self._catch_fin = None        # fin real (datetime, exclusivo) de la franja
         self._catch_s = None          # canal al que pertenece el cuadrante
         self._catch_panel = None      # marco del cuadrante, se crea una vez
         self._catch_celdas = []       # (widget, momento, disponible) del cuadrante
@@ -399,6 +417,12 @@ class LiveApp(ctk.CTk):
         self._catch_hover = None       # (momento, celda) bajo el ratón
         self._catch_dia_lbls = {}      # día -> cabecera de su columna
         self._catch_hora_lbls = {}     # hora -> etiqueta de su fila
+        self._catch_dias = []          # días de archivo al abrir, para validar
+        self._catch_error = None       # error de la fila de fecha/hora
+        self._catch_pie = None         # pie del cuadrante, para empaquetar la fila
+        self._catch_fila = None        # fila de fecha/hora de inicio y fin
+        self._catch_ent_ini = None     # campo de inicio de la fila
+        self._catch_ent_fin = None     # campo de fin de la fila
         self._minw = None             # ancho mínimo: no cabe menos sin franjas
         self._shape_cache = None      # (columnas, aspecto) para el arrastre
         self._oldproc = None             # WndProc original (se restaura al cerrar)
@@ -535,6 +559,23 @@ class LiveApp(ctk.CTk):
                      font=font(11), text_color=C["muted"], justify="left",
                      wraplength=ANCHO_AJUSTES - 28).pack(anchor="w", padx=(28, 0),
                                                          pady=(6, 0))
+        # --- el catch-up ---
+        self._rotulo(cuerpo, "CATCH-UP", pady=(30, 10))
+        fila_buf = ctk.CTkFrame(cuerpo, fg_color="transparent")
+        fila_buf.pack(fill=tk.X)
+        ctk.CTkLabel(fila_buf, text="Minutos de buffer al reproducir catch-up",
+                     font=font(12), text_color=C["text"]).pack(side=tk.LEFT)
+        self.op_buffer = ctk.CTkEntry(
+            fila_buf, width=70, height=34, font=font(12), justify="center",
+            fg_color=C["surface2"], border_width=0)
+        self.op_buffer.pack(side=tk.RIGHT)
+        self.op_buffer.bind("<Return>", self._opciones_buffer)
+        self.op_buffer.bind("<FocusOut>", self._opciones_buffer)
+        ctk.CTkLabel(cuerpo, text="Trozos que se descargan por delante antes "
+                                  "de reproducir (1-30 min).",
+                     font=font(11), text_color=C["muted"], justify="left",
+                     wraplength=ANCHO_AJUSTES - 28).pack(anchor="w", padx=(28, 0),
+                                                         pady=(6, 0))
 
     def _rotulo(self, padre, texto, pady=(0, 10)):
         ctk.CTkLabel(padre, text=texto, font=font(11, "bold"),
@@ -607,12 +648,22 @@ class LiveApp(ctk.CTk):
             if v:
                 e.insert(0, v)
         self.op_arranque.set(bool(self.cfg.get("load_on_start", True)))
+        if hasattr(self, "op_buffer"):
+            self.op_buffer.delete(0, tk.END)
+            self.op_buffer.insert(0, str(self._buffer_catchup()))
         self.op_estado.configure(text="", text_color=C["muted"])
         self.op_conectar.configure(state="normal")
 
     def _opciones_arranque(self):
         self.cfg["load_on_start"] = bool(self.op_arranque.get())
         save_config(self.cfg)
+
+    def _opciones_buffer(self, _e=None):
+        n = self._buffer_catchup(self.op_buffer.get())
+        self.cfg["catchup_buffer_min"] = n
+        save_config(self.cfg)
+        self.op_buffer.delete(0, tk.END)
+        self.op_buffer.insert(0, str(n))
 
     def _vigila(self):
         """Latido de Tk: aplica lo que los hilos dejan pendiente (EPG, línea de
@@ -682,6 +733,47 @@ class LiveApp(ctk.CTk):
                                     else "—"))
                 except Exception:
                     pass
+        self._cache_limpia_viejas()
+        if self._cache is not None:
+            try:
+                est = self._cache.estado()
+            except Exception:
+                est = {}
+            if not self._cache_arrancado:
+                if est.get("error"):
+                    err = str(est.get("error"))
+                    s = self._cache_s
+                    inicio = self._cache_inicio
+                    tit = self._cache_titulo
+                    self._cache_para()
+                    self.player.aviso(
+                        f"Sin caché ({err}); reproduciendo directo", 5000)
+                    if s is not None and inicio is not None:
+                        self._cache_directo(s, inicio, tit)
+                elif est.get("listo"):
+                    self._cache_arrancado = True
+                    self.player.aviso("", 0)
+                    self.player.play(self._cache.ruta(),
+                                     title=self._cache_titulo, live=False)
+                else:
+                    pct = int(float(est.get("progreso") or 0) * 100)
+                    self.player.aviso(
+                        f"Preparando catch-up. {pct} %  "
+                        f"(buffer {self._buffer_catchup()} min)", 0)
+            else:
+                try:
+                    pos = max(0.0, (self.player.mp.get_time() or 0) / 1000.0)
+                except Exception:
+                    pos = 0.0
+                try:
+                    self._cache.avance(pos)
+                except Exception:
+                    pass
+                if est.get("error"):
+                    self.player.aviso(
+                        f"La caché del catch-up se cortó: {est.get('error')}",
+                        7000)
+                    self._cache_para()
         self._vigila_id = self.after(500, self._vigila)
 
     def _url_video(self, s):
@@ -2732,7 +2824,89 @@ class LiveApp(ctk.CTk):
             pass
         self.player.set_ontop(self._ontop)
 
+    def _buffer_catchup(self, valor=None):
+        """Minutos de buffer de catch-up saneados (1..30; por omisión 5)."""
+        if valor is None:
+            valor = self.cfg.get("catchup_buffer_min", 5)
+        try:
+            n = int(valor)
+        except Exception:
+            n = 5
+        return max(1, min(30, n))
+
+    def _cache_play(self, s, inicio, titulo):
+        """Reproduce un catch-up desde `inicio` (datetime local) con caché local."""
+        self._cache_para()
+        self._cancela_descarga()
+        self.player.stop()
+        self.player.oculta_placeholder()
+        inicio = inicio.replace(second=0, microsecond=0)
+        fin = datetime.now()
+        if (fin - inicio).total_seconds() < 60:
+            # No hay un minuto entero que cachear: el directo de la misma
+            # hora es lo único que se puede ofrecer sin inventar futuro.
+            self._cache_directo(s, inicio, titulo)
+            return
+        self._cache_s, self._cache_inicio, self._cache_titulo = s, inicio, titulo
+        self._cache_arrancado = False
+        buf = self._buffer_catchup()
+
+        def url_de(ini, minutos):
+            srv = self.client.a_hora_servidor(ini).strftime("%Y-%m-%d:%H-%M")
+            return self.client.timeshift_url(s["stream_id"], srv, minutos)
+
+        try:
+            self._cache = cache_catchup.CacheCatchup(
+                url_de, inicio, fin, buf,
+                user_agent=self.cfg.get("user_agent",
+                                        "VLC/3.0.20 LibVLC/3.0.20"),
+                descargador=descarga.descarga_hls,
+                espera=self.player.espera_entrada_libre)
+            self._cache.arranca()
+        except Exception as e:
+            self._cache_para()
+            self.player.aviso(f"Sin caché ({e}); reproduciendo directo", 5000)
+            self._cache_directo(s, inicio, titulo)
+            return
+        self.player.aviso(f"Preparando catch-up. 0 %  (buffer {buf} min)", 0)
+
+    def _cache_para(self):
+        """Cancela la caché en curso y apunta su fichero para borrarlo luego."""
+        if self._cache is not None:
+            try:
+                ruta = self._cache.ruta()
+            except Exception:
+                ruta = None
+            try:
+                self._cache.cancela()
+            except Exception:
+                pass
+            self._cache = None
+            self._cache_arrancado = False
+            if ruta:
+                self._cache_viejas.append(ruta)
+
+    def _cache_limpia_viejas(self):
+        """Borra los cache.ts ya sueltos (el reproductor pudo tenerlos abiertos)."""
+        for ruta in list(self._cache_viejas):
+            try:
+                os.remove(ruta)
+                try:
+                    os.rmdir(os.path.dirname(ruta))
+                except OSError:
+                    pass
+                self._cache_viejas.remove(ruta)
+            except OSError:
+                pass
+
+    def _cache_directo(self, s, inicio, titulo):
+        """Respaldo directo (sin caché) cuando el primer trozo no se puede bajar."""
+        minutos = max(1, int((datetime.now() - inicio).total_seconds() // 60))
+        start = self.client.a_hora_servidor(inicio).strftime("%Y-%m-%d:%H-%M")
+        url = self.client.timeshift_url(s["stream_id"], start, minutos + MARGEN_CATCHUP)
+        self.player.play(url, title=titulo, live=False)
     def play_current(self):
+        self._cache_para()
         self._cancela_descarga()
         s = self._selected() or self.current_stream
         if not s:
@@ -2748,15 +2922,12 @@ class LiveApp(ctk.CTk):
             return
         minutes_back = int(minutes_back)
         self._catchup_min = minutes_back
-        start_dt = self.client.a_hora_servidor(
-            datetime.now() - timedelta(minutes=minutes_back))
-        start = start_dt.strftime("%Y-%m-%d:%H-%M")
-        url = self.client.timeshift_url(s["stream_id"], start, minutes_back + MARGEN_CATCHUP)
         eti = (f"-{minutes_back // 60}h"
                if minutes_back % 60 == 0 and minutes_back >= 60
                else f"-{minutes_back}m")
-        self.player.play(url, title=f"{s.get('name','')} · catch-up {eti}",
-                         live=False)
+        inicio = (datetime.now() - timedelta(minutes=minutes_back)).replace(
+            second=0, microsecond=0)
+        self._cache_play(s, inicio, f"{s.get('name','')} · catch-up {eti}")
 
     def catchup_step(self, back):
         """Salta los minutos de la caja: ◀ hacia atrás, ▶ hacia delante,
@@ -2787,6 +2958,7 @@ class LiveApp(ctk.CTk):
         self._catch_s = s
         self._catch_ini = None
         self._catch_fin = None
+        self._catch_error = None
         if self._catch_panel is None:
             self._catch_panel = ctk.CTkFrame(
                 self.player.bottom.inner, fg_color="transparent")
@@ -2800,8 +2972,9 @@ class LiveApp(ctk.CTk):
         self._catch_hover = None
         self._catch_dia_lbls = {}
         self._catch_hora_lbls = {}
-        dias = catchup.dias(s.get("tv_archive_duration"))
         ahora = datetime.now()
+        dias = catchup.dias(s.get("tv_archive_duration"), ahora)
+        self._catch_dias = dias
         rejilla = tk.Frame(panel, bg=C["overlay"])
         self._catch_rejilla = rejilla
         # La rejilla se reparte todo el ancho y todo el alto disponible: la
@@ -2858,6 +3031,7 @@ class LiveApp(ctk.CTk):
         # El pie se crea ANTES de empaquetar la rejilla y va abajo: así la
         # rejilla ocupa el resto del alto.
         pie = ctk.CTkFrame(panel, fg_color="transparent")
+        self._catch_pie = pie
         pie.pack(side=tk.BOTTOM, fill=tk.X, pady=(6, 4), padx=(10, 10))
         self._catch_sel_lbl = ctk.CTkLabel(
             pie, text="Pincha una hora para verla", font=font(12),
@@ -2882,7 +3056,39 @@ class LiveApp(ctk.CTk):
                       hover_color=C["surface3"], text_color=C["text"],
                       font=font(12), command=self._catch_limpia).pack(
                           side=tk.RIGHT)
+        # La fila de fecha/hora va justo encima del pie y solo se ve con el
+        # modo descarga encendido.
+        self._catch_fila = ctk.CTkFrame(panel, fg_color="transparent")
+        self._catch_fila.pack(side=tk.BOTTOM, fill=tk.X, padx=(10, 10),
+                              pady=(2, 0), after=pie)
+        ctk.CTkLabel(self._catch_fila, text="Inicio", font=font(11),
+                     text_color=C["muted"]).pack(side=tk.LEFT, padx=(8, 4))
+        self._catch_ent_ini = ctk.CTkEntry(
+            self._catch_fila, width=110, height=28, font=font(11),
+            placeholder_text="dd/mm HH:MM", fg_color=C["surface2"],
+            border_width=0, text_color=C["text"])
+        self._catch_ent_ini.pack(side=tk.LEFT)
+        self._catch_ent_ini.bind(
+            "<Return>", lambda e: self._catch_aplica_campos())
+        ctk.CTkLabel(self._catch_fila, text="Fin", font=font(11),
+                     text_color=C["muted"]).pack(side=tk.LEFT, padx=(10, 4))
+        self._catch_ent_fin = ctk.CTkEntry(
+            self._catch_fila, width=110, height=28, font=font(11),
+            placeholder_text="dd/mm HH:MM", fg_color=C["surface2"],
+            border_width=0, text_color=C["text"])
+        self._catch_ent_fin.pack(side=tk.LEFT)
+        self._catch_ent_fin.bind(
+            "<Return>", lambda e: self._catch_aplica_campos())
+        ctk.CTkButton(self._catch_fila, text="Aplicar", width=70, height=28,
+                      corner_radius=6, fg_color=C["surface2"],
+                      hover_color=C["surface3"], text_color=C["text"],
+                      font=font(11), command=self._catch_aplica_campos).pack(
+                          side=tk.LEFT, padx=(10, 0))
+        ctk.CTkLabel(self._catch_fila, text="(dd/mm HH:MM, mín. 1 min)",
+                     font=font(10), text_color=C["muted"]).pack(
+                         side=tk.LEFT, padx=(10, 0))
         rejilla.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
+        self._catch_fila.pack_forget()
         self._catch_abierto = True
         self.catchup_lbl.configure(text="⟲  Catch-up  ▾")
         self._catch_pinta()
@@ -2895,9 +3101,13 @@ class LiveApp(ctk.CTk):
         self._catch_abierto = False
         if self._catch_panel:
             self._catch_panel.pack_forget()
+        if self._catch_fila is not None:
+            self._catch_fila.pack_forget()
         self.player.set_extra_fill(False)
         self.catchup_lbl.configure(text="⟲  Catch-up  ▴")
         self._catch_ini = self._catch_fin = None
+        self._catch_error = None
+        self._catch_muestra_campos()
         self._catch_hover = None
 
     def _catch_entra(self, momento, celda):
@@ -2920,9 +3130,32 @@ class LiveApp(ctk.CTk):
         else:
             self._catch_reproduce(momento)
 
+    def _catch_muestra_campos(self):
+        """Vuelca la selección actual a los campos de la fila."""
+        for ent, valor in ((self._catch_ent_ini, self._catch_ini),
+                           (self._catch_ent_fin, self._catch_fin)):
+            if ent is None:
+                continue
+            try:
+                ent.delete(0, tk.END)
+                if valor is not None:
+                    ent.insert(0, catchup.formato_campo(valor))
+            except tk.TclError:
+                pass
+
     def _catch_modo_cambia(self):
         # Cambiar de modo reinicia la selección: no se arrastra media franja.
         self._catch_ini = self._catch_fin = None
+        self._catch_error = None
+        self._catch_muestra_campos()
+        if self._catch_fila is not None:
+            if self._catch_modo_var.get():
+                if not self._catch_fila.winfo_manager():
+                    self._catch_fila.pack(
+                        side=tk.BOTTOM, fill=tk.X, padx=(10, 10),
+                        pady=(2, 0), after=self._catch_pie)
+            else:
+                self._catch_fila.pack_forget()
         self._catch_pinta()
 
     def _catch_reproduce(self, momento):
@@ -2931,38 +3164,54 @@ class LiveApp(ctk.CTk):
         if not s:
             return
         self._cancela_descarga()
-        start = self.client.a_hora_servidor(momento).strftime("%Y-%m-%d:%H-%M")
         minutos = max(0, int((datetime.now() - momento).total_seconds() // 60))
-        url = self.client.timeshift_url(s["stream_id"], start, minutos + MARGEN_CATCHUP)
         self._catchup_min = minutos
         titulo = f"{s.get('name','')} · catch-up {momento:%d/%m %H:%M}"
         self._catch_cierra()
-        self.player.play(url, title=titulo, live=False)
+        self._cache_play(s, momento, titulo)
 
     def _catch_clic(self, momento):
+        self._catch_error = None
         if self._catch_ini is None:
             self._catch_ini = momento
             self._catch_fin = None
         elif self._catch_fin is None:
-            self._catch_fin = momento
+            a, b = min(self._catch_ini, momento), max(self._catch_ini, momento)
+            fin = b + timedelta(hours=1)
+            # La hora en curso no está entera: el fin se corta en el minuto
+            # actual (nunca en el futuro, que el archivo no lo tiene).
+            ahora = datetime.now().replace(second=0, microsecond=0)
+            if fin > ahora:
+                fin = ahora
+            self._catch_ini = a
+            self._catch_fin = fin
         else:
             self._catch_ini = momento
             self._catch_fin = None
+        self._catch_muestra_campos()
         self._catch_pinta()
 
     def _catch_pinta(self):
         """Colorea las celdas, el hover y actualiza el texto del pie."""
         ini, fin = self._catch_ini, self._catch_fin
-        if ini and fin:
-            lo, hi = min(ini, fin), max(ini, fin)
-        else:
-            lo = hi = ini
+        start_cell = (ini.replace(minute=0, second=0, microsecond=0)
+                      if ini else None)
+        end_cell = ((fin - timedelta(minutes=1)).replace(
+            minute=0, second=0, microsecond=0) if fin else None)
         for celda, momento, hay in self._catch_celdas:
             if not hay:
                 continue          # las no disponibles conservan su gris
-            color = C["hover"] if ini and lo <= momento <= hi else C["surface2"]
-            if ini and momento in (ini, fin):
-                color = C["accent"]
+            color = C["surface2"]
+            if ini:
+                if fin is None:
+                    elegida = momento == start_cell
+                else:
+                    elegida = (momento < fin
+                               and momento + timedelta(hours=1) > ini)
+                if elegida:
+                    color = C["hover"]
+                if momento == start_cell or (end_cell and momento == end_cell):
+                    color = C["accent"]
             celda.configure(bg=color, text="")
         # Los extremos de la franja llevan dentro su etiqueta completa.
         if ini:
@@ -2970,12 +3219,20 @@ class LiveApp(ctk.CTk):
             for celda, momento, hay in self._catch_celdas:
                 if not hay:
                     continue
-                if momento == ini:
-                    celda.configure(
-                        text=("Inicio y fin: " if fin == ini else "Inicio: ")
-                             + inicio,
-                        fg="#ffffff", font=("Segoe UI", 9, "bold"))
-                elif fin and momento == fin:
+                if fin is None:
+                    if momento == start_cell:
+                        celda.configure(
+                            text="Inicio: " + inicio, fg="#ffffff",
+                            font=("Segoe UI", 9, "bold"))
+                elif start_cell == end_cell:
+                    if momento == start_cell:
+                        celda.configure(
+                            text=(f"Inicio y fin: {inicio}–{fin:%H:%M}"),
+                            fg="#ffffff", font=("Segoe UI", 9, "bold"))
+                elif momento == start_cell:
+                    celda.configure(text="Inicio: " + inicio, fg="#ffffff",
+                                    font=("Segoe UI", 9, "bold"))
+                elif momento == end_cell:
                     fin_txt = (f"{catchup.etiqueta_dia(fin.date())} "
                                f"{fin:%H:%M}")
                     celda.configure(text="Fin: " + fin_txt, fg="#ffffff",
@@ -3012,6 +3269,14 @@ class LiveApp(ctk.CTk):
                 self._catch_hora_lbls[momento.hour].configure(fg=C["teal"])
             except Exception:
                 pass
+        minutos = None
+        if ini and fin:
+            try:
+                if fin > datetime.now():
+                    raise ValueError("fin en el futuro")
+                minutos = catchup.minutos_entre(ini, fin)
+            except ValueError:
+                minutos = None
         if self._catch_hover:
             momento = self._catch_hover[0]
             if self._catch_modo_var.get():
@@ -3026,6 +3291,9 @@ class LiveApp(ctk.CTk):
             texto = (f"{catchup.etiqueta_dia(momento.date())} "
                      f"{momento:%H:%M} — {accion}")
             self._catch_sel_lbl.configure(text=texto, text_color=C["teal"])
+        elif self._catch_error:
+            self._catch_sel_lbl.configure(text=self._catch_error,
+                                          text_color=C["danger"])
         else:
             if not ini:
                 texto = ("Modo descarga · pincha la hora de inicio"
@@ -3035,13 +3303,18 @@ class LiveApp(ctk.CTk):
                 texto = (f"Inicio: {catchup.etiqueta_dia(ini.date())} "
                          f"{ini:%H:%M} · pincha la hora final")
             else:
-                _, minutos = catchup.franja(ini, fin)
-                texto = (f"Inicio: {catchup.etiqueta_dia(ini.date())} "
-                         f"{ini:%H:%M} → Fin: "
-                         f"{catchup.etiqueta_dia(fin.date())} {fin:%H:%M} · "
-                         f"{minutos // 60} h")
+                full_ini = (f"{catchup.etiqueta_dia(ini.date())} "
+                            f"{ini:%H:%M}")
+                full_fin = (f"{catchup.etiqueta_dia(fin.date())} "
+                            f"{fin:%H:%M}")
+                if minutos is not None:
+                    texto = (f"Inicio: {full_ini} → Fin: {full_fin} · "
+                             f"{_fmt_duracion(minutos)}")
+                else:
+                    texto = f"Inicio: {full_ini} → Fin: {full_fin}"
             self._catch_sel_lbl.configure(text=texto, text_color=C["muted"])
-        puede = bool(self._catch_modo_var.get() and ini and fin)
+        puede = bool(self._catch_modo_var.get() and minutos is not None
+                     and not self._catch_error)
         self._catch_btn.configure(
             state="normal" if puede else "disabled",
             fg_color=C["accent"] if puede else C["surface2"],
@@ -3050,25 +3323,78 @@ class LiveApp(ctk.CTk):
 
     def _catch_limpia(self):
         self._catch_ini = self._catch_fin = None
+        self._catch_error = None
+        self._catch_muestra_campos()
+        self._catch_pinta()
+
+    def _catch_aplica_campos(self):
+        """Valida los campos de inicio y fin y actualiza la selección."""
+        s = self._catch_s
+        if not s or not self._catch_modo_var.get():
+            return
+        ini_txt = self._catch_ent_ini.get().strip()
+        fin_txt = self._catch_ent_fin.get().strip()
+        if not ini_txt and not fin_txt:
+            self._catch_ini = self._catch_fin = None
+            self._catch_error = None
+            self._catch_pinta()
+            return
+        ahora = datetime.now()
+        dias = (self._catch_dias
+                or catchup.dias(s.get("tv_archive_duration"), ahora))
+        try:
+            ini = catchup.desde_texto(ini_txt, dias)
+            fin = catchup.desde_texto(fin_txt, dias)
+        except ValueError:
+            self._catch_error = "Formato: dd/mm HH:MM (dentro del archivo)"
+            self._catch_pinta()
+            return
+        inicio_archivo = datetime(dias[0].year, dias[0].month, dias[0].day)
+        if ini < inicio_archivo or fin > ahora:
+            self._catch_error = "La franja está fuera del archivo disponible"
+            self._catch_pinta()
+            return
+        if not ini < fin:
+            self._catch_error = "El fin debe ser posterior al inicio"
+            self._catch_pinta()
+            return
+        try:
+            catchup.minutos_entre(ini, fin)
+        except ValueError:
+            self._catch_error = "La franja mínima es de 1 minuto"
+            self._catch_pinta()
+            return
+        self._catch_ini, self._catch_fin = ini, fin
+        self._catch_error = None
+        self._catch_muestra_campos()
         self._catch_pinta()
 
     def _catch_descarga(self):
         # Guardarraíl: descargar solo cuando el modo descarga está encendido.
         if not self._catch_modo_var.get():
             return
+        self._catch_aplica_campos()
+        if (self._catch_error or not self._catch_ini
+                or not self._catch_fin):
+            return
         if self._desc_hilo is not None and self._desc_hilo.is_alive():
             messagebox.showinfo("Descarga", "Ya hay una descarga en curso.")
             return
         s = self._catch_s
-        if not s or not self._catch_ini or not self._catch_fin:
+        if not s:
             return
-        fin = self._catch_fin
-        start, minutos = catchup.franja(self._catch_ini, fin)
-        start = self.client.a_hora_servidor_texto(start)
+        ini, fin = self._catch_ini, self._catch_fin
+        try:
+            minutos = catchup.minutos_entre(ini, fin)
+        except ValueError as e:
+            self._catch_error = str(e)
+            self._catch_pinta()
+            return
+        start = self.client.a_hora_servidor_texto(
+            ini.strftime("%Y-%m-%d:%H-%M"))
         url = self.client.timeshift_url(s["stream_id"], start, minutos)
         base = re.sub(r"[^\w\- ]", "", s.get("name", "")).strip()[:40]
-        inicial = (f"{base or 'canal'} {self._catch_ini:%Y%m%d-%H%M} a "
-                   f"{fin:%Y%m%d-%H%M}.ts")
+        inicial = f"{base or 'canal'} {ini:%Y%m%d-%H%M} a {fin:%Y%m%d-%H%M}.ts"
         destino = filedialog.asksaveasfilename(
             parent=self, title="Guardar la franja de catch-up",
             defaultextension=".ts", filetypes=[("Vídeo MPEG-TS", "*.ts")],
@@ -3083,6 +3409,7 @@ class LiveApp(ctk.CTk):
         if self._desc_hilo is not None and self._desc_hilo.is_alive():
             messagebox.showinfo("Descarga", "Ya hay una descarga en curso.")
             return
+        self._cache_para()
         self.player.stop()   # la descarga abre sus conexiones: una a la vez
         self.player.oculta_placeholder()
         self._desc_cancelar = threading.Event()
@@ -3165,10 +3492,12 @@ class LiveApp(ctk.CTk):
                 self._desc_cancelar.set()
             except Exception:
                 pass
+        self._cache_para()
         try:
             self.player.release()
         except Exception:
             pass
+        self._cache_limpia_viejas()
         try:
             if self._vigila_id is not None:
                 self.after_cancel(self._vigila_id)

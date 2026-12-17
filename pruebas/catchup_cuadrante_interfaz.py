@@ -94,6 +94,63 @@ def main():
     import iptv_player as app
     app.CACHE_PATH = os.path.join(tmp, "cache.json")
     app.APP_DIR = tmp
+    from datetime import datetime as _dt, timedelta as _td
+
+    ahora_fijo = _dt(2026, 12, 13, 15, 30)
+
+    class _AhoraFija(_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return ahora_fijo
+
+    orig_app_datetime = app.datetime
+    app.datetime = _AhoraFija
+
+    def modo_on(ventana):
+        ventana._catch_modo_sw.toggle()
+        if not ventana._catch_modo_var.get():
+            ventana._catch_modo_sw.select()
+            ventana._catch_modo_cambia()
+        if ventana._catch_fila.winfo_manager() != "pack":
+            ventana._catch_modo_cambia()
+        ventana.update_idletasks()
+
+    def pon_campos(ventana, ini_txt, fin_txt):
+        ventana._catch_ent_ini.delete(0, "end")
+        ventana._catch_ent_fin.delete(0, "end")
+        if ini_txt:
+            ventana._catch_ent_ini.insert(0, ini_txt)
+        if fin_txt:
+            ventana._catch_ent_fin.insert(0, fin_txt)
+
+    def aplica(ventana):
+        boton = next(w for w in ventana._catch_fila.winfo_children()
+                     if isinstance(w, app.ctk.CTkButton)
+                     and w.cget("text") == "Aplicar")
+        boton.invoke()
+
+    def descarga_capturada(ventana, tmp, nombre):
+        capturado, dialogo = {}, {}
+        destino = os.path.join(tmp, nombre)
+
+        def doble_arranque(url, destino_arg, minutos_arg):
+            capturado.update(url=url, destino=destino_arg,
+                             minutos=minutos_arg)
+
+        orig_dialog = app.filedialog.asksaveasfilename
+        orig_arranca = ventana._descarga_arranca
+        try:
+            def falso_dialog(**kw):
+                dialogo.update(kw)
+                return destino
+
+            app.filedialog.asksaveasfilename = falso_dialog
+            ventana._descarga_arranca = doble_arranque
+            ventana._catch_descarga()
+        finally:
+            app.filedialog.asksaveasfilename = orig_dialog
+            ventana._descarga_arranca = orig_arranca
+        return capturado, dialogo, destino
 
     # ---- el cuadrante ----
     print("\n=== el cuadrante de catch-up")
@@ -115,6 +172,11 @@ def main():
               a._catch_abierto and len(a._catch_celdas) == 120)
     comprueba("al abrir el modo descarga viene apagado",
               a._catch_modo_var.get() is False)
+    comprueba("al abrir la fila de fecha/hora está oculta y vacía",
+              a._catch_fila is not None
+              and a._catch_fila.winfo_manager() == ""
+              and a._catch_ent_ini.get() == ""
+              and a._catch_ent_fin.get() == "")
     comprueba("con el cuadrante abierto se oculta la barra superior",
               "-10000" in a.player.top.geometry())
     # El panel ocupa el alto: se mira el empaquetado, los pesos de la rejilla
@@ -165,15 +227,14 @@ def main():
     m40 = a._catch_celdas[40][1]
     m42 = a._catch_celdas[42][1]
 
-    # Sin modo descarga, un clic reproduce ese día y hora. Se fija "ahora"
-    # para comprobar la URL completa, con día distinto y segundos.
-    capturado_play = {}
-    orig_play = a.player.play
+    # Sin modo descarga, un clic lanza la reproducción de ese día y hora (a
+    # través de la caché: aquí se sustituye _cache_play para ver los datos).
+    capturado_cache = {}
+    orig_cache_play = a._cache_play
 
-    def falso_play(url, title="", live=True):
-        capturado_play.update(url=url, title=title, live=live)
+    def falso_cache_play(s_canal, inicio, titulo):
+        capturado_cache.update(s=s_canal, inicio=inicio, titulo=titulo)
 
-    from datetime import datetime as _dt, timedelta as _td
     a.client.info = {"server_info": {
         "time_now": "2026-12-11 01:05:22",
         "timestamp_now": _dt(2026, 12, 11, 2, 5, 22).timestamp()}}
@@ -188,42 +249,37 @@ def main():
     orig_datetime = app.datetime
     try:
         app.datetime = _FijoDatetime
-        a.player.play = falso_play
+        a._cache_play = falso_cache_play
         a._catch_celda(m38)
     finally:
         app.datetime = orig_datetime
-        a.player.play = orig_play
-    esperada = a.client.timeshift_url(
-        101, (m38 - _td(hours=1)).strftime("%Y-%m-%d:%H-%M"),
-        minutos_esperados + app.MARGEN_CATCHUP)
-    comprueba("un clic sin modo descarga reproduce ese día y hora",
-              capturado_play.get("live") is False
-              and capturado_play.get("url") == esperada
-              and "/timeshift/u/p/" in capturado_play.get("url", "")
-              and "catch-up" in capturado_play.get("title", "")
+        a._cache_play = orig_cache_play
+    comprueba("un clic sin modo descarga lanza el catch-up en caché",
+              capturado_cache.get("inicio") == m38
+              and "catch-up" in capturado_cache.get("titulo", "")
+              and f"{m38:%d/%m %H:%M}" in capturado_cache.get("titulo", "")
               and a._catchup_min == minutos_esperados
               and not a._catch_abierto
               and not a.player._extra_fill)
 
-    # play_catchup pide también la hora del panel, no la del PC.
+    # play_catchup arranca la caché desde hace 60 min (inicio a minuto entero).
     capturado_pc = {}
 
-    def falso_play_pc(url, title="", live=True):
-        capturado_pc.update(url=url, title=title, live=live)
+    def falso_cache_pc(s_canal, inicio, titulo):
+        capturado_pc.update(s=s_canal, inicio=inicio, titulo=titulo)
 
     try:
         app.datetime = _FijoDatetime
-        a.player.play = falso_play_pc
+        a._cache_play = falso_cache_pc
         a.play_catchup(60)
     finally:
         app.datetime = orig_datetime
-        a.player.play = orig_play
-    esperada_pc = a.client.timeshift_url(
-        101, (fijo - _td(minutes=60, hours=1)).strftime("%Y-%m-%d:%H-%M"),
-        60 + app.MARGEN_CATCHUP)
-    comprueba("play_catchup usa la hora del panel y el margen",
-              capturado_pc.get("url") == esperada_pc
-              and capturado_pc.get("live") is False)
+        a._cache_play = orig_cache_play
+    esperado_pc = (fijo - _td(minutes=60)).replace(second=0, microsecond=0)
+    comprueba("play_catchup arranca la caché desde hace 60 min",
+              capturado_pc.get("inicio") == esperado_pc
+              and "-1h" in capturado_pc.get("titulo", "")
+              and a._catchup_min == 60)
     a._catch_abre()
     corre(a, 0.3)
     comprueba("al reabrir el modo descarga vuelve apagado",
@@ -232,6 +288,7 @@ def main():
     m40 = a._catch_celdas[40][1]
     m42 = a._catch_celdas[42][1]
 
+    orig_play = a.player.play
     # Una celda no disponible no tiene binding y no hace nada. A las 23:xx no
     # quedan horas futuras hoy y no habría ninguna: se prueba el guardarraíl.
     no = [c for c in a._catch_celdas if not c[2]]
@@ -290,23 +347,28 @@ def main():
     a._catch_limpia()
 
     a._catch_clic(m38)
-    comprueba("primer clic: inicio y Guardar apagado",
+    comprueba("primer clic: inicio, campo y Guardar apagado",
               a._catch_ini == m38 and a._catch_fin is None
-              and a._catch_btn.cget("state") == "disabled")
+              and a._catch_btn.cget("state") == "disabled"
+              and a._catch_ent_ini.get() == f"{m38:%d/%m %H:%M}"
+              and a._catch_ent_fin.get() == "")
     a._catch_clic(m40)
+    fin_esperado = m40 + _td(hours=1)
     pie = a._catch_sel_lbl.cget("text")
     w38 = next(w for w, m, h in a._catch_celdas if m == m38)
     w40 = next(w for w, m, h in a._catch_celdas if m == m40)
     etiqueta38 = f"{catchup.etiqueta_dia(m38.date())} {m38:%H:%M}"
-    etiqueta40 = f"{catchup.etiqueta_dia(m40.date())} {m40:%H:%M}"
-    comprueba("segundo clic: fin, botón y franja de 3 h",
-              a._catch_fin == m40
+    etiqueta40fin = (f"{catchup.etiqueta_dia(fin_esperado.date())} "
+                     f"{fin_esperado:%H:%M}")
+    comprueba("segundo clic: fin real, botón y franja de 3 h",
+              a._catch_fin == fin_esperado
+              and a._catch_ent_fin.get() == f"{fin_esperado:%d/%m %H:%M}"
               and a._catch_btn.cget("state") == "normal"
               and a._catch_btn.cget("text") == "Guardar vídeo…"
               and "→" in pie and "3 h" in pie)
     comprueba("inicio y fin llevan su etiqueta dentro del cuadro",
               w38.cget("text") == "Inicio: " + etiqueta38
-              and w40.cget("text") == "Fin: " + etiqueta40)
+              and w40.cget("text") == "Fin: " + etiqueta40fin)
     a._catch_clic(m42)
     comprueba("tercer clic: empieza otra selección",
               a._catch_ini == m42 and a._catch_fin is None
@@ -314,14 +376,99 @@ def main():
     a._catch_limpia()
     comprueba("limpiar deja la selección vacía",
               a._catch_ini is None and a._catch_fin is None
+              and a._catch_ent_ini.get() == "" and a._catch_ent_fin.get() == ""
               and a._catch_btn.cget("state") == "disabled")
     # La misma hora marca inicio y fin a la vez.
     a._catch_clic(m38)
     a._catch_clic(m38)
     w38 = next(w for w, m, h in a._catch_celdas if m == m38)
     comprueba("la misma hora se marca como inicio y fin",
-              w38.cget("text").startswith("Inicio y fin: "))
+              a._catch_fin == m38 + _td(hours=1)
+              and a._catch_btn.cget("state") == "normal"
+              and w38.cget("text").startswith("Inicio y fin: "))
     a._catch_limpia()
+
+    # ---- la fila de fecha y hora: tramos exactos y minutos ----
+    print("\n=== la fila de fecha y hora")
+    comprueba("con el modo descarga la fila está visible",
+              a._catch_fila.winfo_manager() == "pack")
+    t_ini = f"{m38:%d/%m %H:%M}"
+    t_fin = f"{(m38 + _td(minutes=1)):%d/%m %H:%M}"
+
+    def pon_campos(ini_txt, fin_txt):
+        a._catch_ent_ini.delete(0, "end")
+        a._catch_ent_ini.insert(0, ini_txt)
+        a._catch_ent_fin.delete(0, "end")
+        a._catch_ent_fin.insert(0, fin_txt)
+        a._catch_aplica_campos()
+
+    pon_campos(t_ini, t_fin)
+    w38 = next(w for w, m, h in a._catch_celdas if m == m38)
+    comprueba("los campos fijan una franja de 1 minuto",
+              a._catch_ini == m38
+              and a._catch_fin == m38 + _td(minutes=1)
+              and a._catch_btn.cget("state") == "normal"
+              and "1 min" in a._catch_sel_lbl.cget("text")
+              and w38.cget("text").startswith("Inicio y fin: "))
+    # Descarga con la franja de 1 minuto de los campos.
+    capt_1 = {}
+    orig_dialog_1 = app.filedialog.asksaveasfilename
+    orig_arranca_1 = a._descarga_arranca
+
+    def arranca_1(url, destino_arg, minutos_arg):
+        capt_1.update(url=url, destino=destino_arg, minutos=minutos_arg)
+
+    try:
+        app.filedialog.asksaveasfilename = (
+            lambda **kw: os.path.join(tmp, "unmin.ts"))
+        a._descarga_arranca = arranca_1
+        a._catch_descarga()
+    finally:
+        app.filedialog.asksaveasfilename = orig_dialog_1
+        a._descarga_arranca = orig_arranca_1
+    esperada_1 = a.client.timeshift_url(
+        101, (m38 - _td(hours=1)).strftime("%Y-%m-%d:%H-%M"), 1)
+    comprueba("la descarga de 1 minuto pide 1 minuto y su hora",
+              capt_1.get("url") == esperada_1
+              and capt_1.get("minutos") == 1)
+    # Reabrir para las pruebas de error y del switch.
+    a._catch_abre()
+    a._catch_modo_var.set(True)
+    a._catch_modo_cambia()
+    pon_campos(f"{m40:%d/%m %H:%M}", f"{m38:%d/%m %H:%M}")
+    comprueba("fin anterior al inicio: error y Guardar apagado",
+              "posterior" in a._catch_sel_lbl.cget("text")
+              and a._catch_btn.cget("state") == "disabled")
+    pon_campos("01/01 00:00", "01/01 01:00")
+    comprueba("fecha fuera del archivo: error y Guardar apagado",
+              "archivo" in a._catch_sel_lbl.cget("text")
+              and a._catch_btn.cget("state") == "disabled")
+    pon_campos("no es fecha", t_fin)
+    comprueba("formato malo: error y Guardar apagado",
+              "Formato" in a._catch_sel_lbl.cget("text")
+              and a._catch_btn.cget("state") == "disabled")
+    # El reloj de la app está fijo en el 13/12 15:30: el futuro se construye
+    # sobre ese mismo día, dentro del archivo del test.
+    ahora_real = app.datetime.now()
+    futura = ahora_real.replace(hour=23, minute=59, second=0, microsecond=0)
+    pon_campos(t_ini, f"{futura:%d/%m %H:%M}")
+    comprueba("fin futuro del mismo día: error fuera del archivo",
+              "fuera del archivo" in a._catch_sel_lbl.cget("text")
+              and a._catch_btn.cget("state") == "disabled")
+    a._catch_limpia()
+    # La hora en curso está a medias: el fin se corta en el minuto actual.
+    celda_ahora = next((m for w, m, h in a._catch_celdas
+                        if h and m == ahora_real.replace(
+                            minute=0, second=0, microsecond=0)), None)
+    if celda_ahora:
+        a._catch_clic(celda_ahora)
+        a._catch_clic(celda_ahora)
+        esperado_btn = ("normal" if ahora_real.minute > 0 else "disabled")
+        comprueba("la hora en curso no deja el fin en el futuro",
+                  a._catch_fin is not None
+                  and a._catch_fin <= app.datetime.now()
+                  and a._catch_btn.cget("state") == esperado_btn)
+        a._catch_limpia()
 
     # Apagar el switch reinicia la selección y deshabilita el botón.
     a._catch_clic(m38)
@@ -334,7 +481,8 @@ def main():
     comprueba("apagar el switch reinicia la selección",
               a._catch_modo_var.get() is False
               and a._catch_ini is None and a._catch_fin is None
-              and a._catch_btn.cget("state") == "disabled")
+              and a._catch_btn.cget("state") == "disabled"
+              and a._catch_fila.winfo_manager() == "")
 
     # Con el modo apagado, aunque haya selección forzada, no se descarga.
     a._catch_ini, a._catch_fin = m38, m40
@@ -389,9 +537,8 @@ def main():
         app.filedialog.asksaveasfilename = orig_dialog
         a._descarga_arranca = orig_arranca
 
-    start, minutos = catchup.franja(ini, fin)
-    start_srv = ((_dt.strptime(start, "%Y-%m-%d:%H-%M") - _td(hours=1))
-                 .strftime("%Y-%m-%d:%H-%M"))
+    minutos = catchup.minutos_entre(ini, fin)
+    start_srv = (ini - _td(hours=1)).strftime("%Y-%m-%d:%H-%M")
     esperada = a.client.timeshift_url(101, start_srv, minutos)
     comprueba("la URL es la de timeshift de 180 minutos",
               capturado.get("url") == esperada
