@@ -16,7 +16,7 @@
 
 <p align="center"><!-- DESARROLLO_PROGRAMA -->Incluye guía de programación, favoritos por grupos y posibilidad de ver<br>o descargar emisiones pasadas, si el servicio&nbsp;las&nbsp;guarda.<!-- /DESARROLLO_PROGRAMA --></p>
 
-<p align="center"><a href="https://github.com/jaimealekos/piedrasonic/releases/latest"><strong>Descargar para Windows</strong></a>: un solo <code>.exe</code>, que se abre directamente.<br><a href="web/README.md"><strong>Instalar la versión web</strong></a>: para un NAS, un VPS o&nbsp;cualquier&nbsp;Linux.</p>
+<p align="center"><a href="https://github.com/jaimealekos/piedrasonic/releases/latest"><strong>Descargar para Windows</strong></a><br><a href="web/README.md"><strong>Versión web</strong></a>: para NAS, VPS o&nbsp;cualquier&nbsp;Linux</p>
 
 ![Un canal en directo en la versión de Windows](docs/screenshots/01-live.png)
 
