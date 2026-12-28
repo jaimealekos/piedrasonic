@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 440" role="img" aria-label="Televisor con carta de ajuste">
+<defs>
+<linearGradient id="tv-caja" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#cfa970"/><stop offset="1" stop-color="#b48d56"/></linearGradient>
+<linearGradient id="tv-marco" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a3038"/><stop offset=".12" stop-color="#0e1013"/><stop offset="1" stop-color="#1b1c1f"/></linearGradient>
+<radialGradient id="tv-luz" cx=".42" cy=".34" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".34"/></radialGradient>
+<clipPath id="tv-tubo"><path d="M104 54Q248 45 392 54Q446 54 446 108Q455 210 446 312Q446 366 392 366Q248 375 104 366Q50 366 50 312Q41 210 50 108Q50 54 104 54z"/></clipPath>
+</defs>
+<path d="M64 416h72v18h-72zM524 416h72v18h-72z" fill="#1d1a17"/>
+<path d="M22 6h616a20 20 0 0 1 20 20v374a20 20 0 0 1 -20 20h-616a20 20 0 0 1 -20 -20v-374a20 20 0 0 1 20 -20z" fill="url(#tv-caja)" stroke="#7d5f37" stroke-width="3"/>
+<path d="M20 11h620" stroke="#ecd2a2" stroke-opacity=".7" stroke-width="3" stroke-linecap="round"/>
+<path d="M92 30Q248 20 404 30Q470 30 470 96Q480 210 470 324Q470 390 404 390Q248 400 92 390Q26 390 26 324Q16 210 26 96Q26 30 92 30z" fill="url(#tv-marco)" stroke="#7d5f37" stroke-width="3"/>
+<g clip-path="url(#tv-tubo)">
+<path d="M30 34h436v352h-436z" fill="#6f7478"/>
+<path d="M56 34v352M88 34v352M120 34v352M152 34v352M184 34v352M216 34v352M248 34v352M280 34v352M312 34v352M344 34v352M376 34v352M408 34v352M440 34v352M30 50h436M30 82h436M30 114h436M30 146h436M30 178h436M30 210h436M30 242h436M30 274h436M30 306h436M30 338h436M30 370h436" stroke="#969b9e" stroke-width="2"/>
+<clipPath id="tv-disco"><circle cx="248" cy="210" r="132"/></clipPath>
+<g clip-path="url(#tv-disco)">
+<path d="M116 78h264v264h-264z" fill="#8d9295"/>
+<path d="M116 122h44v66h-44z" fill="#b3b19f"/>
+<path d="M160 122h44v66h-44z" fill="#7fa3a4"/>
+<path d="M204 122h44v66h-44z" fill="#7d9c80"/>
+<path d="M248 122h44v66h-44z" fill="#987f98"/>
+<path d="M292 122h44v66h-44z" fill="#a17b74"/>
+<path d="M336 122h44v66h-44z" fill="#727f9f"/>
+<path d="M116 188h264v44h-264z" fill="#4b4f52"/>
+<path d="M116 232h44v44h-44z" fill="#4b4f52"/>
+<path d="M160 232h44v44h-44z" fill="#64696c"/>
+<path d="M204 232h44v44h-44z" fill="#7d8285"/>
+<path d="M248 232h44v44h-44z" fill="#969b9e"/>
+<path d="M292 232h44v44h-44z" fill="#afb4b6"/>
+<path d="M336 232h44v44h-44z" fill="#c4c7c8"/>
+<path d="M150 276v66M164 276v66M178 276v66M192 276v66M206 276v66M220 276v66M234 276v66M248 276v66M262 276v66M276 276v66M290 276v66M304 276v66M318 276v66M332 276v66M346 276v66" stroke="#5c6164" stroke-width="6"/>
+<path d="M116 210h264M248 188v44" stroke="#b9bdbf" stroke-width="2.5"/>
+</g>
+<circle cx="248" cy="210" r="132" fill="none" stroke="#b9bdbf" stroke-width="3"/>
+<path d="M30 34h436v352h-436z" fill="url(#tv-luz)"/>
+</g>
+<path d="M492 8v410" stroke="#6b5130" stroke-width="4"/>
+<path d="M508 40h84v176h-84z" fill="#c39d64" stroke="#7d5f37" stroke-width="2"/>
+<path d="M508 62h84M508 84h84M508 106h84M508 128h84M508 150h84M508 172h84M508 194h84" stroke="#7d5f37" stroke-width="2.5"/>
+<path d="M596 40h44v176h-44z" fill="#25211d"/>
+<path d="M606 51h24M606 73h24M606 95h24M606 117h24M606 139h24M606 161h24M606 183h24M606 205h24" stroke="#c9c4b8" stroke-width="7" stroke-linecap="round"/>
+<path d="M508 236h132M508 246h132M508 256h132M508 266h132M508 276h132M508 286h132M508 296h132M508 306h132M508 316h132M508 326h132M508 336h132M508 346h132" stroke="#7d5f37" stroke-width="4"/>
+<circle cx="520" cy="384" r="4" fill="#5a4326"/><circle cx="544" cy="384" r="4" fill="#5a4326"/>
+<circle cx="614" cy="384" r="15" fill="#1d1a17"/><circle class="piloto" cx="614" cy="384" r="6" fill="#4a423c"/>
+</svg>

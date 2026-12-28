@@ -1,0 +1,39 @@
+# piedrasonic-web en Docker.
+#
+# Ajusta las dos rutas de la izquierda, el usuario y la zona horaria.
+#
+#   mkdir -p datos grabaciones      # si las crea Docker, salen siendo de root
+#   docker compose -f docker/docker-compose.yml up -d --build
+#
+# Si `docker` no está en el PATH, usa su ruta completa. Sin el plugin `compose`,
+# lo más corto a mano es:
+#
+#   docker build -f docker/Dockerfile -t piedrasonic-web:1 .
+#   docker run -d --name piedrasonic-web --restart unless-stopped \
+#     --user 1000:1000 -e TZ=Europe/Madrid -p 0.0.0.0:8901:8901 \
+#     -v ./datos:/datos -v ./grabaciones:/grabaciones \
+#     piedrasonic-web:1
+
+services:
+  piedrasonic-web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: piedrasonic-web:1
+    container_name: piedrasonic-web
+    restart: unless-stopped
+    ports:
+      # Con la IP delante, solo IPv4: sin ella Docker publica también en `::`,
+      # y ese camino pasa por su proxy en espacio de usuario, que es una
+      # fuente conocida de conexiones que se caen a medias.
+      - "0.0.0.0:8901:8901"
+    # Los ficheros se escriben con este usuario. Ponlo al tuyo (`id -u`, `id -g`)
+    # o las grabaciones saldrán siendo de root y no las podrás tocar por SMB.
+    user: "1000:1000"
+    volumes:
+      # Configuración, tareas y caché. Aquí dentro está la contraseña del panel
+      # en claro: que la carpeta no sea pública.
+      - ../datos:/datos
+      - ../grabaciones:/grabaciones
+    environment:
+      - TZ=Europe/Madrid

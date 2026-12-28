@@ -1,0 +1,40 @@
+{
+  "fps": 30,
+  "cuadros": {
+    "entrada": 87,
+    "latido": 60,
+    "salida": 36
+  },
+  "ancho": 7344.2998046875,
+  "ancho_tele": 1131,
+  "nieve": [
+    "#0a2f5e",
+    "#0f62c4",
+    "#3ba1ff",
+    "#d6ebff"
+  ],
+  "medidas": {
+    "GOLPE": 0.86,
+    "SALIDA": 0.3,
+    "VELOCIDAD": 7000,
+    "ENTRADA": 2.9,
+    "LATIDO": 2,
+    "SALE": 1.2,
+    "APLASTA": 0.34,
+    "RECOGE": 0.78,
+    "DESHILACHADO": 700,
+    "NIEVE_POR_SEGUNDO": 25,
+    "RETARDO": 0.9,
+    "MUESTRAS": 48,
+    "EJE": 0.63,
+    "GRANO": 13,
+    "ALTO": 754,
+    "INICIO_LETRAS": 1091.3157894736842,
+    "SALIDA_MINIMA": 1.41
+  },
+  "lamina": {
+    "columnas": 16,
+    "ancho": 240,
+    "alto": 160
+  }
+}

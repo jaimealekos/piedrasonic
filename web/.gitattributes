@@ -1,0 +1,4 @@
+# Se desarrolla en Windows y se ejecuta en Linux: los finales de línea se
+# guardan y se sacan en LF. Un Dockerfile o una unidad de systemd con CRLF dan
+# fallos que no dicen lo que pasa.
+* text=auto eol=lf

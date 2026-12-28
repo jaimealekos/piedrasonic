@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- La tele retro de Piedrasonic, con carta de ajuste y el piloto REC.
+       Misma geometría que herramientas/haz_iconos.py, que dibuja los PNG. -->
+  <defs>
+    <clipPath id="pantalla"><rect x="50" y="108" width="128" height="92" rx="12"/></clipPath>
+  </defs>
+  <g stroke="#28221e" stroke-width="9" stroke-linecap="round">
+    <line x1="130" y1="92" x2="74" y2="20"/>
+    <line x1="130" y1="92" x2="196" y2="26"/>
+  </g>
+  <circle cx="74" cy="20" r="9" fill="#28221e"/>
+  <circle cx="196" cy="26" r="9" fill="#28221e"/>
+  <rect x="24" y="84" width="208" height="140" rx="26" fill="#e2d0aa" stroke="#a99670" stroke-width="4"/>
+  <rect x="42" y="100" width="144" height="108" rx="18" fill="#28221e"/>
+  <g clip-path="url(#pantalla)">
+    <rect x="50" y="108" width="128" height="92" fill="#0a0c0e"/>
+    <rect x="50" y="108" width="18.3" height="61" fill="#ececec"/>
+    <rect x="68.3" y="108" width="18.3" height="61" fill="#e8dc3c"/>
+    <rect x="86.6" y="108" width="18.3" height="61" fill="#30c8d6"/>
+    <rect x="104.9" y="108" width="18.3" height="61" fill="#3ebe5c"/>
+    <rect x="123.2" y="108" width="18.3" height="61" fill="#c848b4"/>
+    <rect x="141.5" y="108" width="18.3" height="61" fill="#d23c3c"/>
+    <rect x="159.8" y="108" width="18.3" height="61" fill="#3452ca"/>
+    <rect x="50" y="169" width="21.4" height="31" fill="#141414"/>
+    <rect x="71.4" y="169" width="21.4" height="31" fill="#464646"/>
+    <rect x="92.8" y="169" width="21.4" height="31" fill="#787878"/>
+    <rect x="114.2" y="169" width="21.4" height="31" fill="#aaaaaa"/>
+    <rect x="135.6" y="169" width="21.4" height="31" fill="#d2d2d2"/>
+    <rect x="157" y="169" width="21.4" height="31" fill="#f0f0f0"/>
+    <circle cx="114" cy="138.5" r="25" fill="none" stroke="#f5f5f5" stroke-opacity="0.9" stroke-width="2.5"/>
+    <line x1="89" y1="138.5" x2="139" y2="138.5" stroke="#f5f5f5" stroke-opacity="0.45" stroke-width="1.5"/>
+    <line x1="114" y1="113.5" x2="114" y2="163.5" stroke="#f5f5f5" stroke-opacity="0.45" stroke-width="1.5"/>
+    <g stroke="#000" stroke-opacity="0.18" stroke-width="1">
+      <line x1="50" y1="112" x2="178" y2="112"/><line x1="50" y1="120" x2="178" y2="120"/>
+      <line x1="50" y1="128" x2="178" y2="128"/><line x1="50" y1="136" x2="178" y2="136"/>
+      <line x1="50" y1="144" x2="178" y2="144"/><line x1="50" y1="152" x2="178" y2="152"/>
+      <line x1="50" y1="160" x2="178" y2="160"/><line x1="50" y1="168" x2="178" y2="168"/>
+      <line x1="50" y1="176" x2="178" y2="176"/><line x1="50" y1="184" x2="178" y2="184"/>
+      <line x1="50" y1="192" x2="178" y2="192"/>
+    </g>
+  </g>
+  <circle cx="209" cy="127" r="11" fill="#4a423c" stroke="#28221e" stroke-width="2"/>
+  <circle cx="209" cy="159" r="11" fill="#4a423c" stroke="#28221e" stroke-width="2"/>
+  <g stroke="#a99670" stroke-width="3">
+    <line x1="223" y1="120" x2="227" y2="120"/><line x1="223" y1="128" x2="227" y2="128"/>
+    <line x1="223" y1="136" x2="227" y2="136"/><line x1="223" y1="144" x2="227" y2="144"/>
+    <line x1="223" y1="152" x2="227" y2="152"/><line x1="223" y1="160" x2="227" y2="160"/>
+    <line x1="223" y1="168" x2="227" y2="168"/>
+  </g>
+  <circle class="piloto" cx="209" cy="190" r="4.5" fill="#df4e44"/>
+  <g stroke="#28221e" stroke-width="8" stroke-linecap="round">
+    <line x1="70" y1="224" x2="58" y2="240"/>
+    <line x1="186" y1="224" x2="198" y2="240"/>
+  </g>
+</svg>

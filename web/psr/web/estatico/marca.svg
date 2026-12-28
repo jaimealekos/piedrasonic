@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 330 228" fill="currentColor">
+<defs><clipPath id="tv-tubo"><path d="M58 26Q122 21 186 26Q220 26 220 60Q225 106 220 152Q220 186 186 186Q122 191 58 186Q24 186 24 152Q19 106 24 60Q24 26 58 26z"/></clipPath><clipPath id="tv-disco"><circle cx="122" cy="106" r="66"/></clipPath></defs>
+<g clip-path="url(#tv-tubo)" style="fill:var(--titulo-carta,#2f9bff)">
+<path d="M0 0h240v210h-240z" style="fill:var(--titulo-tubo,#03152b)"/>
+<path d="M38 14v184M66 14v184M94 14v184M122 14v184M150 14v184M178 14v184M206 14v184M14 22h216M14 50h216M14 78h216M14 106h216M14 134h216M14 162h216M14 190h216" fill="none" style="stroke:var(--titulo-carta,#2f9bff)" stroke-width="2" opacity=".38"/>
+<circle cx="122" cy="106" r="66" style="fill:var(--titulo-tubo,#03152b)"/>
+<g clip-path="url(#tv-disco)">
+<path d="M56 40h132v18h-132z" opacity="0.5"/>
+<path d="M56 58h22v34h-22z" opacity="0.95"/>
+<path d="M78 58h22v34h-22z" opacity="0.78"/>
+<path d="M100 58h22v34h-22z" opacity="0.6"/>
+<path d="M122 58h22v34h-22z" opacity="0.44"/>
+<path d="M144 58h22v34h-22z" opacity="0.3"/>
+<path d="M166 58h22v34h-22z" opacity="0.16"/>
+<path d="M56 92h132v5h-132z"/>
+<path d="M56 102h22v24h-22z" opacity="0.12"/>
+<path d="M78 102h22v24h-22z" opacity="0.28"/>
+<path d="M100 102h22v24h-22z" opacity="0.46"/>
+<path d="M122 102h22v24h-22z" opacity="0.64"/>
+<path d="M144 102h22v24h-22z" opacity="0.82"/>
+<path d="M166 102h22v24h-22z"/>
+<path d="M60 131h6v22h-6zM72 131h6v22h-6zM84 131h6v22h-6zM96 131h6v22h-6zM108 131h6v22h-6zM120 131h6v22h-6zM132 131h6v22h-6zM144 131h6v22h-6zM156 131h6v22h-6zM168 131h6v22h-6zM180 131h6v22h-6z" opacity=".85"/>
+<path d="M56 157h132v16h-132z" opacity="0.4"/>
+</g>
+<circle cx="122" cy="106" r="66" fill="none" style="stroke:var(--titulo-carta,#2f9bff)" stroke-width="4.5"/>
+</g>
+<path fill-rule="evenodd" d="M16 0h298a16 16 0 0 1 16 16v180a16 16 0 0 1 -16 16h-298a16 16 0 0 1 -16 -16v-180a16 16 0 0 1 16 -16zM58 26Q122 21 186 26Q220 26 220 60Q225 106 220 152Q220 186 186 186Q122 191 58 186Q24 186 24 152Q19 106 24 60Q24 26 58 26zM252 26h52a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-52a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM252 52h52a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-52a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM252 78h52a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-52a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM252 112h52a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-52a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM252 134h52a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-52a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2zM280 173a13 13 0 1 0 26 0a13 13 0 1 0 -26 0z"/>
+<path d="M36 210h44v18h-44zM250 210h44v18h-44z"/>
+<circle class="piloto" cx="293" cy="173" r="13" fill="none"/>
+</svg>

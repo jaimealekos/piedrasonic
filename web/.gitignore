@@ -1,0 +1,27 @@
+# Lo que escribe el programa. Aquí viven la contraseña del panel IPTV en claro,
+# las sesiones abiertas y la caché: nada de esto se versiona.
+datos/
+
+# Lo que dejan las pruebas: grabaciones, datos de mentira y ficheros fuente que
+# se fabrican solos con ffmpeg cuando hacen falta.
+pruebas/grabado/
+
+# Grabaciones. Por defecto van a la carpeta del programa, que ejecutando desde
+# el código es esta misma. En despliegues con carpeta aparte viven en
+# `grabaciones/`.
+grabaciones/
+*.ts
+*.srt
+*.part
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editores
+.vscode/
+.idea/
+
+# Caché local de herramientas del agente
+.atl/

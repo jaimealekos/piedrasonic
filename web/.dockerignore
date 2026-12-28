@@ -1,0 +1,10 @@
+# Lo que no tiene que entrar en la imagen: ni datos, ni grabaciones, ni los
+# .pyc que deja el desarrollo en Windows (que ademas son de otra version de
+# Python y no sirven dentro).
+__pycache__/
+*.pyc
+datos/
+grabaciones/
+pruebas/grabado/
+pruebas/*.ts
+.git/

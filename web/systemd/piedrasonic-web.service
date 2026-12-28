@@ -1,0 +1,40 @@
+# piedrasonic-web como servicio de systemd, para un Linux normal.
+#
+#   sudo cp systemd/piedrasonic-web.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now piedrasonic-web
+[Unit]
+Description=piedrasonic-web: grabador IPTV
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=piedrasonic
+Group=piedrasonic
+WorkingDirectory=/opt/piedrasonic-web
+ExecStart=/usr/bin/python3 /opt/piedrasonic-web/recorder.py --datos /var/lib/piedrasonic-web --puerto 8901
+
+# El programa cierra las grabaciones en curso al recibir SIGTERM; hay que darle
+# tiempo a que pare el ffmpeg y cierre el fichero.
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+Restart=on-failure
+RestartSec=5
+
+# El log va también a stdout, así que se lee con journalctl.
+StandardOutput=journal
+StandardError=journal
+
+# Lo justo: solo escribe en su carpeta de datos y en la de grabaciones.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/piedrasonic-web
+# Y la carpeta de grabaciones, si esta fuera de la de datos:
+# ReadWritePaths=/srv/grabaciones
+
+[Install]
+WantedBy=multi-user.target
